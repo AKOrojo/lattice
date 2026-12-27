@@ -17,7 +17,7 @@ use std::{collections::HashMap, time::Duration};
 
 use futures::{StreamExt as _, channel::mpsc, channel::oneshot};
 use gpui::{App, AppContext as _, AsyncWindowContext, Context, Entity, WeakEntity, Window};
-use lattice_core::latex::{self, BuildResult, BuildStep, BuildSteps};
+use lattice_core::latex::{self, BuildStep, BuildSteps};
 use lattice_core::project::is_typst_path;
 use lattice_core::typst_wire::Reply;
 use lattice_i18n::{n, t, tr};
@@ -34,9 +34,10 @@ pub(crate) use current::editor_blocker as current_document_blocker;
 use current::target;
 pub(super) use request::BuildRequest;
 
+pub(super) use compiled::Finished;
 use compiled::{fingerprint_pdfs, flatten, read_sources, written};
 
-use super::{Build, Shell};
+use super::{Build, Shell, scroll_sync::table_of};
 use crate::{
     build::tex_setup,
     notices::{self, Notice, NoticeAction},
@@ -244,6 +245,10 @@ impl Shell {
                 }
             }
             this.update(cx, |this, _| this.build_pass_started()).ok();
+            // Read once the saves are over: what they wrote is what compiles.
+            let Ok(buffers) = this.update(cx, |this, cx| this.scroll_buffers(cx)) else {
+                return;
+            };
             // latexmk reads the inputs after this: the live preview's token
             // for the files as they are now.
             let live = live_preview.update(cx, |live, cx| live.build_started(request.quiet, cx));
@@ -263,7 +268,10 @@ impl Shell {
                             &files,
                             &saved,
                         );
+                        let scroll =
+                            table_of(&root, &result.root_document, pdf_digest.as_deref(), buffers);
                         return Ok(Finished {
+                            scroll,
                             result,
                             rewritten: false,
                             pdf_digest,
@@ -313,7 +321,10 @@ impl Shell {
                             &files,
                             &saved,
                         );
+                        let scroll =
+                            table_of(&root, &result.root_document, pdf_digest.as_deref(), buffers);
                         Finished {
+                            scroll,
                             result,
                             rewritten,
                             pdf_digest,
@@ -482,6 +493,7 @@ impl Shell {
                 current: current_build,
                 sources,
                 live,
+                scroll,
                 ..
             })) => {
                 let cancelled = result
@@ -535,6 +547,13 @@ impl Shell {
                     }
                 });
                 if wrote_pdf {
+                    // A restated failure leaves the PDF before it, which
+                    // keeps its own table.
+                    if result.success || rewritten {
+                        let root = project.read(cx).root();
+                        let pdf = root.join(&result.root_document).with_extension("pdf");
+                        self.keep_scroll_table(pdf, pdf_digest.as_deref(), scroll, cx);
+                    }
                     self.read_compounds(
                         result.root_document.clone(),
                         result.aux_folder.clone(),
@@ -710,22 +729,4 @@ impl Shell {
             .map(|editor| editor.read(cx).relative().to_string());
         project.read(cx).compiled_is_current(open.as_deref())
     }
-}
-
-/// A build that ran to its end: its result, whether it wrote the PDF over
-/// the one before, and the sources its diagnostics quote.
-pub(super) struct Finished {
-    pub(super) result: BuildResult,
-    rewritten: bool,
-    /// The SHA-256 of the PDF the build left, as the viewer keeps the one it
-    /// shows.
-    pub(super) pdf_digest: Option<String>,
-    /// The project's last build, current on entering it: the PDF is the one
-    /// the viewer opened then.
-    current: bool,
-    sources: HashMap<String, String>,
-    /// The live preview's token for the files the build read.
-    live: Option<(u64, usize)>,
-    /// A Typst document Typst support is not installed for.
-    needs_typst: bool,
 }

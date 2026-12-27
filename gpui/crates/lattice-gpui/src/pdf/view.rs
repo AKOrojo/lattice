@@ -51,6 +51,7 @@ mod compound;
 mod drafts;
 mod events;
 mod evict;
+mod follow;
 mod host;
 mod hover_card;
 mod inspect;
@@ -76,6 +77,9 @@ pub use compound::CompoundSource;
 pub use notes::{NoteDestination, OverleafNotes, PdfNotes, note_destination};
 
 pub use events::{HostLoad, OfferedSelection, PdfViewEvent, ToolbarAction};
+pub use follow::FollowEvent;
+pub(super) use follow::hear_the_pointer;
+use lattice_core::latex::scroll_follow::Report;
 use page_changes::changed_pages;
 pub(super) use pages::PageSlot;
 pub use place::ViewPlace;
@@ -226,6 +230,7 @@ pub struct PdfView {
     /// The page thumbnails beside the pages.
     rail: thumbnails::ThumbRail,
     place_report: place::PlaceReport,
+    following: follow::Following,
     /// Middle-click autoscroll while it runs, and the press it took whose
     /// release is not a click.
     autoscroll: Option<autoscroll::Autoscroll>,
@@ -362,6 +367,7 @@ impl PdfView {
             column: Default::default(),
             rail: Default::default(),
             place_report: Default::default(),
+            following: Default::default(),
             autoscroll: None,
             blocked_up: None,
             escape: None,
@@ -489,6 +495,7 @@ impl PdfView {
         self.find.current = None;
         self.find.searched = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
+        self.following.reset();
         self.current_page = 0;
         self.pending_scroll = None;
         self.place_report = Default::default();
@@ -534,6 +541,9 @@ impl PdfView {
             px(-x.clamp(0., max_x.max(0.))),
             px(-y.clamp(0., max_y.max(0.))),
         ));
+        // Every move the viewer makes itself passes here; what a key's does is
+        // said after it (`follow.rs`).
+        self.tell_follow(FollowEvent::Said(Report::Wrote), cx);
         // The pages the move left far behind let go of their images, and
         // those it reached are asked for.
         self.sync_pages_soon(cx);
@@ -556,6 +566,7 @@ impl PdfView {
     /// Lay the pages out at the current scale and width; a fit takes its
     /// scale from the page in view — its spread, in the two-page modes.
     fn relayout(&mut self) {
+        self.following.relaid();
         let (width, height) = self.viewport_size();
         let sizes = self.page_sizes().to_vec();
         let spread = layout::spread_pages(layout::spread_of(self.current_page), sizes.len());

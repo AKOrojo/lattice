@@ -28,8 +28,9 @@ use super::{
     dark::{DARK_PAGE, DARK_PAGE_MARK},
     layout::{PAGE_INSET, Rect},
     selection_shape::Contour,
-    view::{HostLoad, PdfView, PdfViewEvent, SYNC_MARK_HOLD, SyncMark},
+    view::{HostLoad, PdfView, PdfViewEvent, SYNC_MARK_HOLD, SyncMark, hear_the_pointer},
 };
+use lattice_core::latex::scroll_follow::Hand;
 
 /// The editor's selection blue at 35%, on the page in both themes
 /// (`.pdf-sel-rect`).
@@ -269,7 +270,14 @@ impl PdfView {
                         FluidScrollbar::vertical("pdf-scrollbar", &self.scroll)
                             .feel(ScrollbarFeel::DOCUMENT)
                             .drawn_opacity(self.scrollbar_drawn.clone())
-                            .drawn_thumb(self.scrollbar_thumb.clone()),
+                            .drawn_thumb(self.scrollbar_thumb.clone())
+                            .on_drag({
+                                let view = cx.entity().downgrade();
+                                move |cx| {
+                                    view.update(cx, |this, cx| this.after_hand(Hand::Pointer, cx))
+                                        .ok();
+                                }
+                            }),
                     )
                     .child(
                         FluidScrollbar::horizontal("pdf-scrollbar-x", &self.scroll)
@@ -346,6 +354,7 @@ impl PdfView {
                     |bounds, _, _| bounds,
                     move |_, bounds, window, _| {
                         let view = view.clone();
+                        hear_the_pointer(view.clone(), bounds, window);
                         window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
                             let zoom = event.modifiers.platform || event.modifiers.control;
                             if phase != DispatchPhase::Capture || !bounds.contains(&event.position)
@@ -358,7 +367,22 @@ impl PdfView {
                                 let book = view
                                     .update(cx, |this, cx| {
                                         this.stop_autoscroll(cx);
-                                        this.book_wheel(event, cx)
+                                        this.before_hand();
+                                        let book = this.book_wheel(event, cx);
+                                        if book {
+                                            this.after_hand(Hand::Pointer, cx);
+                                        } else {
+                                            // The pages scroll as this event
+                                            // is dispatched: ask once it has.
+                                            let view = cx.entity().downgrade();
+                                            cx.defer(move |cx| {
+                                                view.update(cx, |this, cx| {
+                                                    this.after_hand(Hand::Pointer, cx)
+                                                })
+                                                .ok();
+                                            });
+                                        }
+                                        book
                                     })
                                     .unwrap_or(false);
                                 if book {

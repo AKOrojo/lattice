@@ -82,6 +82,9 @@ pub struct Preferences {
     /// The width the writer last dragged the thumbnails to, in pixels.
     #[serde(default)]
     pub thumbnails_width: Option<f32>,
+    /// Whether the source and the PDF scroll each other; off until chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_scroll: Option<bool>,
 }
 
 fn default_fit() -> Option<FitMode> {
@@ -131,6 +134,7 @@ impl Default for Preferences {
             comment_column_width: None,
             thumbnails_open: None,
             thumbnails_width: None,
+            sync_scroll: None,
         }
     }
 }
@@ -172,6 +176,14 @@ pub fn get() -> Preferences {
         .lock()
         .map(|store| store.preferences.clone())
         .unwrap_or_default()
+}
+
+/// [`Preferences::sync_scroll`], off until chosen: asked at each scroll, so
+/// read in place.
+pub fn sync_scroll() -> bool {
+    store()
+        .lock()
+        .is_ok_and(|store| store.preferences.sync_scroll.unwrap_or(false))
 }
 
 /// Change the preferences and write them, when they changed.

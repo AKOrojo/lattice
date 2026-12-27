@@ -335,6 +335,11 @@ impl PdfPanel {
         }
     }
 
+    /// The panel's own viewer, whatever window the PDF is in.
+    pub fn docked_view(&self) -> &Entity<PdfView> {
+        &self.view
+    }
+
     /// The viewer the live PDF is in: the window's while it has one.
     pub fn live_view(&self) -> &Entity<PdfView> {
         self.window
@@ -410,7 +415,7 @@ impl PdfPanel {
             PdfViewEvent::Action => self.detach(window, cx),
             // The project's PDFs annotate their selection instead, and put
             // no control at the toolbar's start.
-            PdfViewEvent::SelectionOffered(_) | PdfViewEvent::Start => {}
+            PdfViewEvent::SelectionOffered(_) | PdfViewEvent::Start | PdfViewEvent::Follow(_) => {}
         }
     }
 
