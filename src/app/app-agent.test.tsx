@@ -1,4 +1,4 @@
-import { windowApi, synaraHook, chooseLayoutPreset, mockAppCommand, projectCommands, projectSnapshot, buildResult, deferred, type Deferred, setAutoBuildMode, buildButton, waitForBuildIdle, findFrame, postWindowMessage, expectInvoked, invokeCalls, pause, persistLayoutWithoutAgent, openAgentFrame, postProjectHistory, agentCheckpoint, postedOfType, chooseProjectMenuItem, selectPanelTab, fileNode, queryProjectTreeItem, argPath } from "./app-test-utils";
+import { windowApi, synaraHook, chooseLayoutPreset, mockAppCommand, projectCommands, projectSnapshot, buildResult, deferred, type Deferred, setAutoBuildMode, buildButton, waitForBuildIdle, findFrame, postWindowMessage, expectInvoked, invokeCalls, pause, persistLayoutWithoutAgent, openAgentFrame, postProjectHistory, agentCheckpoint, postedOfType, chooseProjectMenuItem, selectPanelTab, fileNode, queryProjectTreeItem, argPath, expectNotification } from "./app-test-utils";
 import { appHarness } from "./app-test-mount";
 import { formatAppLogs } from "../telemetry/app-log-store";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -281,5 +281,23 @@ describe("Agent panel", () => {
     await waitFor(() => expect(queryProjectTreeItem("sections/")).toHaveAttribute("data-item-selected", "true"));
     expect(invokeCalls("read_project_file").map(([, args]) => argPath(args))).not.toContain("sections");
     expect(formatAppLogs()).not.toContain("binary or unsupported");
+  });
+
+  // The ask: a clicked link always does something, and says so when it cannot.
+  it("hands a file outside the project to the backend and says when it cannot be opened", async () => {
+    renderApp({
+      ...projectCommands(),
+      open_linked_file: (args) => {
+        if (argPath(args).endsWith("gone.docx")) return { action: "missing" };
+        throw new Error("No application is set to open this file.");
+      },
+    });
+    await screen.findByRole("button", { name: "Switch project" });
+    const { frame } = await openAgentFrame();
+    postWindowMessage(frame.contentWindow, { type: "synara:open-file", filePath: "/tmp/forms/中期考核登记表-v4.docx" });
+    await expectInvoked("open_linked_file", { path: "/tmp/forms/中期考核登记表-v4.docx", projectRoot: "/tmp/lattice-paper" });
+    await expectNotification(/Could not open 中期考核登记表-v4\.docx\. No application is set/);
+    postWindowMessage(frame.contentWindow, { type: "synara:open-file", filePath: "/tmp/forms/gone.docx" });
+    await expectNotification(/gone\.docx could not be found\./);
   });
 });
