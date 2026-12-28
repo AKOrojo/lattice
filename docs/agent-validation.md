@@ -150,13 +150,18 @@ design-system/code-themes.mjs --check`. `tokens`, for a
 change to the design-system token exports, their generator or the generated
 files, runs `gpui/script/check-tokens`: the generator's tests in a scratch
 crate without GPUI, failing while `crates/lattice-ui/src/tokens/` is stale. The
-other two, for a change to native code
-(`scripts/ci-tier.mjs`'s `gpui` group), are `check` and `check-macos`, the release
+other two, for a change to what the native
+app's compiler reads (`scripts/ci-tier.mjs`'s `gpui-compile`: Rust, the Cargo
+manifests and toolchain, what a `build.rs` reads, every `include_str!`ed file
+and the check's own workflow), are `check` and `check-macos`, the release
 clippy run of the whole GPUI workspace on Windows and on macOS (`cargo clippy --release --workspace
 --all-targets --locked -- -D warnings`, the command main's Windows job runs),
 which compiles every target of that platform and lints it, reading the sccache
 entries main saved. `check-macos` is what compiles macOS-only code before a
-merge. The
+merge, and it alone adds `--features lattice-gpui/offscreen-shots`, so the code
+the e2e and the pre-release test build use is compiled too. A change that
+reaches the app only through the islands, the scripts or the e2e skips both;
+their checks report as skipped. The
 benchmarks, the research environment, `cargo test` and the rest of `gpui.yml`
 (every other GPUI test and every e2e run) do not run for a pull request. The nightly e2e
 (`nightly-e2e.yml`, on the Mac mini) still runs the whole GPUI scenario on
@@ -249,7 +254,7 @@ and tags (`--strict-flaky`), so a real regression still turns main red with the 
 that caused it. Add a flaky-tier entry only with runs that show the step both
 failing and passing on the same code.
 
-A pull request merges with no local check beyond the commit hook: only the fast GitHub jobs above run on it (a change to native code also gets `gpui.yml`'s compile and clippy `check` and `check-macos`, and a change to the design tokens or code themes its `tokens` or `code-themes` check).
+A pull request merges with no local check beyond the commit hook: only the fast GitHub jobs above run on it (a change to what the native app's compiler reads also gets `gpui.yml`'s compile and clippy `check` and `check-macos`, and a change to the design tokens or code themes its `tokens` or `code-themes` check).
 Before each release, everything runs once on main: lint, typecheck, the unit tests, the full release build and the whole e2e, which runs on the Mac mini.
 A failure is fixed on main then.
 Before that release run, one task takes the pre-release batch: every
@@ -360,7 +365,7 @@ failures alone. Either way a step that fails is rerun once with its module on
 a fresh fixture. Add a row to the table when a crate or path has a clear
 owner in the scenario.
 
-A change to what picks the jobs (`CI_CONTROL` in `scripts/ci-tier.mjs`: `ci-tier.mjs`, `ci-local.mjs`, `ci-local-select.mjs`, `gpui-e2e-modules.mjs`, `windows-e2e-tier.mjs`, `linux-gpui-e2e-tier.mjs`) runs those scripts' unit tests and the lint and build job when nothing but them, their tests and documentation changed: a wrong pick is what can go wrong there, and those tests check it, while the apps' jobs would only run main's code again. With any other file in the diff, a GPUI input among them, it runs every job, so a selector change is never judged by its own picks.
+A change to what picks the jobs (`CI_CONTROL` in `scripts/ci-tier.mjs`: `ci-tier.mjs`, `ci-compile-inputs.mjs`, `ci-local.mjs`, `ci-local-select.mjs`, `gpui-e2e-modules.mjs`, `windows-e2e-tier.mjs`, `linux-gpui-e2e-tier.mjs`) runs those scripts' unit tests and the lint and build job when nothing but them, their tests and documentation changed: a wrong pick is what can go wrong there, and those tests check it, while the apps' jobs would only run main's code again. With any other file in the diff, a GPUI input among them, it runs every job, so a selector change is never judged by its own picks.
 
 An edit to `scripts/gpui-e2e-known-failures.json` that only removes entries or only changes other platforms' entries, so macOS excuses the same steps in the same tiers or fewer (`knownFailuresInert` in `scripts/ci-tier.mjs`), runs `scripts/gpui-e2e-verdict.test.mjs` (and any test that names the file) alone: no GPUI build and no e2e, on macOS or, in a dispatch for every platform, on Windows and Linux; a dispatch with `platform` set runs that platform's job as usual. Removing an entry only makes the verdict stricter, and main's nightly runs it. Any edit that excuses a new step on macOS, or moves one to another tier, runs the GPUI job as before.
 
