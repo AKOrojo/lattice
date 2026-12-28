@@ -376,26 +376,18 @@ impl std::fmt::Debug for RealtimeClient {
     }
 }
 
-/// The websocket's TLS settings: certificates are checked by the operating
-/// system's verifier, as reqwest's are (`http.rs`). tokio-tungstenite's own
-/// default trusts only the bundled webpki roots, which rejects a network whose
-/// root CA is installed in the system store (a corporate or school proxy).
-pub(super) fn system_tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
-    use rustls_platform_verifier::ConfigVerifierExt;
-    // The verifier builds its config on the process-default crypto provider.
-    crate::http::install_tls_provider();
-    rustls::ClientConfig::with_platform_verifier()
-        .map(Arc::new)
-        .map_err(|e| format!("Could not load the system's trusted certificates: {e}"))
-}
-
 impl RealtimeClient {
     /// Connects, joins the project, and starts the read loop. `on_event` is
     /// called for every [`RealtimeEvent`] (from the client's own task).
     pub async fn connect(
         config: RealtimeConfig, on_event: impl Fn(RealtimeEvent) + Send + Sync + 'static,
     ) -> Result<Self, String> {
-        Self::connect_with(config, Matcher::from_system(), on_event).await
+        // An invalid host gets no rules here and is refused by the connect.
+        let origin = normalize_origin(&config.host).unwrap_or_default();
+        let proxies = rt::spawn_blocking(move || crate::http::proxies_for(&origin))
+            .await
+            .unwrap_or_else(|_| Matcher::builder().build());
+        Self::connect_with(config, proxies, on_event).await
     }
 
     /// [`Self::connect`] with the websocket's proxy rules handed in, read
@@ -458,7 +450,7 @@ impl RealtimeClient {
 
         let open_failed =
             |e: String| format!("Could not open the Overleaf realtime connection: {e}");
-        let tls = system_tls_config()?;
+        let tls = proxy::system_tls_config()?;
         let transport = proxy::dial(&origin, &proxies, &tls)
             .await
             .map_err(|e| open_failed(tokio_tungstenite::tungstenite::Error::Io(e).to_string()))?;

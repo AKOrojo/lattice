@@ -3,10 +3,9 @@
 //!
 //! tokio-tungstenite dials the server itself and knows no proxy, so on a
 //! network that only lets traffic out through one, sync worked while the live
-//! channel timed out. The choice is left to hyper-util's [`Matcher`], which is
-//! what reqwest asks (HTTPS_PROXY, ALL_PROXY, NO_PROXY, then the macOS or
-//! Windows system proxy), so the handshake and the websocket cannot disagree
-//! about it. Like reqwest it evaluates no PAC file.
+//! channel timed out. The choice comes from `crate::http::proxies_for`, the
+//! rules every reqwest client follows, so the handshake and the websocket
+//! cannot disagree about it.
 
 use super::USER_AGENT;
 use hyper_util::client::proxy::matcher::{Intercept, Matcher};
@@ -25,6 +24,19 @@ const MAX_ANSWER: usize = 8 * 1024;
 
 pub(super) trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
+
+/// The websocket's TLS settings: certificates are checked by the operating
+/// system's verifier, as reqwest's are (`http.rs`). tokio-tungstenite's own
+/// default trusts only the bundled webpki roots, which rejects a network whose
+/// root CA is installed in the system store (a corporate or school proxy).
+pub(super) fn system_tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
+    use rustls_platform_verifier::ConfigVerifierExt;
+    // The verifier builds its config on the process-default crypto provider.
+    crate::http::install_tls_provider();
+    rustls::ClientConfig::with_platform_verifier()
+        .map(Arc::new)
+        .map_err(|e| format!("Could not load the system's trusted certificates: {e}"))
+}
 
 /// A byte stream to `origin` (an `http(s)://` address, the scheme proxy rules
 /// are written against), tunneled where `proxies` names one for it. TLS to
