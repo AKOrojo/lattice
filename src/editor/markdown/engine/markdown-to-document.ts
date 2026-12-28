@@ -28,10 +28,9 @@ import { extendPhrasing, PAPER_HREF, type Phrasing } from "./inline-syntax";
 import { spanColor } from "./inline-color";
 import { alignTextSource } from "./text-source-alignment";
 import { itemWithEmptyItems } from "./list-empty-items";
+import { authoredBlank, blankBetween, looseItem, spaced } from "./list-looseness";
+import { end, sliceOf, start, Unmodelled, type Positioned } from "./source-slices";
 import { inferPaperSpans, looksLikeLayoutMarker, readLayoutMarker, spansFit, type Span } from "./table-spans";
-
-/** Thrown inside a block the engine cannot model; the block is kept raw. */
-class Unmodelled extends Error {}
 
 type Mark = NonNullable<JSONContent["marks"]>[number];
 
@@ -54,22 +53,6 @@ type Context = ParseOptions & {
   /** Inside a blockquote or list, where source lines carry container prefixes. */
   nested: boolean;
 };
-
-/**
- * Only the position is read structurally. (Typed loosely on purpose: other
- * code in the project augments mdast's node unions with its own node types.)
- */
-type Positioned = { position?: { start: { offset?: number }; end: { offset?: number } } };
-
-const start = (node: Positioned) => node.position?.start.offset;
-const end = (node: Positioned) => node.position?.end.offset;
-
-function sliceOf(node: Positioned, context: { source: string }): string {
-  const from = start(node);
-  const to = end(node);
-  if (from == null || to == null) throw new Unmodelled();
-  return context.source.slice(from, to);
-}
 
 export const rawBlock = (kind: RawBlockKind, source: string): JSONContent => (
   source ? { type: "latticeRawBlock", attrs: { kind }, content: [{ type: "text", text: source }] } : { type: "latticeRawBlock", attrs: { kind } }
@@ -321,17 +304,20 @@ function block(node: RootContent, context: Context): JSONContent {
   }
 }
 
-/** The blocks of a container, with table-layout comments joined to their tables. */
-function nestedBlocks(children: RootContent[], context: Context): JSONContent[] {
+/**
+ * The blocks of a container, with table-layout comments joined to their tables. `previous` is given for a list item's
+ * blocks, which record the blank line before them: the node the first one follows, or null.
+ */
+function nestedBlocks(children: RootContent[], context: Context, previous?: RootContent | null): JSONContent[] {
   const result: JSONContent[] = [];
+  let before = previous;
   for (let index = 0; index < children.length; index += 1) {
+    const first = children[index]!;
     const table = layoutTableRange(children, index, context);
-    if (table) {
-      result.push(table.json);
-      index += 1;
-      continue;
-    }
-    result.push(block(children[index]!, context));
+    if (table) index += 1;
+    const json = table ? table.json : block(first, context);
+    result.push(before ? spaced(json, authoredBlank(before, first, context)) : json);
+    if (previous !== undefined) before = children[index]!;
   }
   return result;
 }
@@ -392,7 +378,9 @@ function list(node: List, context: Context): JSONContent {
   const first = markers[0];
   if (!first) throw new Unmodelled();
   const nested = { ...context, nested: true };
-  const content = items.map((item) => listItem(item, nested));
+  const gaps = items.slice(1).map((item, index) => blankBetween(items[index]!, item, context));
+  // The first item follows nothing, but splitting it makes an item that does: that one takes the gap under the first.
+  const content = items.map((item, index) => spaced(listItem(item, nested), gaps[Math.max(index - 1, 0)] ?? null));
   // A list of only task items is a task list; GFM also lets tasks sit among plain items. Read from the items as
   // modelled: an item read again (itemWithEmptyItems) or a box alone (loneBox) finds its box only then.
   const taskList = !node.ordered && content.every((item) => item.type === "taskItem");
@@ -429,8 +417,9 @@ function listItem(item: ListItem, context: Context): JSONContent {
   const again = itemWithEmptyItems(item, context.source, context.definitions);
   if (again) {
     const json = listItem(again.item, { ...context, source: again.source, nested: true });
-    // The blank line added for reading makes the item loose; it keeps its own spacing.
-    return { ...json, attrs: { ...json.attrs, spread: Boolean(item.spread) } };
+    // The blank line added for reading makes the item loose; it keeps its own spacing, and what it records before
+    // its blocks was read from the altered source.
+    return { ...json, attrs: { ...json.attrs, spread: Boolean(item.spread) }, content: json.content?.map((child) => spaced(child, null)) };
   }
   const [head, ...rest] = item.children;
   // An image written as HTML on the item's line ("- <img src=…>") is its text, as "- ![…](…)" is: CommonMark reads
@@ -446,41 +435,14 @@ function listItem(item: ListItem, context: Context): JSONContent {
   const content = !head
     ? [{ type: "paragraph" }]
     : textless
-      ? [{ type: "paragraph" }, ...nestedBlocks(item.children, context)]
-      : [box == null ? block(head, context) : { type: "paragraph" }, ...nestedBlocks(rest, context)];
+      ? [{ type: "paragraph" }, ...nestedBlocks(item.children, context, null)]
+      : [box == null ? block(head, context) : { type: "paragraph" }, ...nestedBlocks(rest, context, head)];
   const checked = item.checked ?? (box == null ? null : box !== " ");
   const spread = looseItem(item, context);
   if (checked == null) return { type: "listItem", attrs: { spread }, content };
   // An authored `[X]` is written back as typed (R-FMT-14).
   const marker = /^\s*(?:\d{1,9}[.)]|[-+*])\s+\[X\]/.test(sliceOf(item, context)) ? UPPERCASE_CHECK : null;
   return { type: "taskItem", attrs: { checked, spread, marker }, content };
-}
-
-/**
- * Whether an item is loose: a blank line between two of its blocks. The one
- * between its text and a nested list that CommonMark would read as more of that
- * text when tight (an empty first item, or a numbered list that starts past 1)
- * is how such a list has to be written (markdown-syntax.ts), so it does not count.
- */
-function looseItem(item: ListItem, context: Context): boolean {
-  if (!item.spread) return false;
-  const [head, next] = item.children;
-  if (head?.type !== "paragraph" || next?.type !== "list" || !standsBelowText(next, context)) return true;
-  return item.children.slice(2).some((child, index) => blankBetween(item.children[index + 1]!, child, context));
-}
-
-/** Whether a line holding nothing but container prefixes (spaces, `>`) stands between two blocks. */
-function blankBetween(before: Positioned, after: Positioned, context: Context): boolean {
-  // A block's position can take in the prefix of a blank line after it: a list in a quote ends on that line's `>`.
-  const content = sliceOf(before, context).replace(/(?:\n[ \t>]*)+$/, "");
-  return /\n[ \t>]*\n/.test(context.source.slice(start(before)! + content.length, start(after)));
-}
-
-/** A list that cannot interrupt a paragraph: its first item's marker line is blank, or it is numbered from other than 1. */
-function standsBelowText(list: List, context: Context): boolean {
-  if (list.ordered && (list.start ?? 1) !== 1) return true;
-  const first = list.children[0];
-  return first != null && /^(?:\d{1,9}[.)]|[-+*])[ \t]*(?:\n|$)/.test(sliceOf(first, context));
 }
 
 /**
