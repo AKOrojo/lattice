@@ -357,6 +357,21 @@ impl AddPapers {
                         t!("Looking up…").into(),
                     ),
                     Some(Lookup::Pdf(probe)) => self.pdf_row(reference, probe, library),
+                    // Citation services know few PDF addresses; the import
+                    // reads the paper from the file itself.
+                    Some(Lookup::Failed(_))
+                        if reference.kind == ReferenceKind::Url
+                            && model::names_pdf(&reference.input) =>
+                    {
+                        Row {
+                            import_input: Some(reference.input.clone()),
+                            ..row(
+                                RowState::New,
+                                reference.label.clone(),
+                                t!("Read from the PDF when added").into(),
+                            )
+                        }
+                    }
                     Some(Lookup::Failed(error)) => Row {
                         error: Some(error.clone()),
                         ..row(
@@ -486,10 +501,12 @@ impl AddPapers {
                     id: row.reference.id.clone(),
                     label: row.title,
                     kind: row.reference.kind,
-                    // A row added before its lookup answered has no byline
-                    // yet: "Looking up…" would stay beside its progress
-                    // until the sheet closes (`listed`).
-                    byline: if row.state == RowState::Resolving {
+                    // A row added without a record has only a note about its
+                    // lookup, "Looking up…" or what the import will do, which
+                    // would stay beside its progress and result (`listed`).
+                    byline: if row.state == RowState::Resolving
+                        || matches!(self.lookups.get(&row.reference.id), Some(Lookup::Failed(_)))
+                    {
                         String::new()
                     } else {
                         row.byline
