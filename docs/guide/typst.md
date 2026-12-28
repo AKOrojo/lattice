@@ -1,10 +1,10 @@
 # Typst documents
 
-Lattice also writes and builds [Typst](https://typst.app) documents (`.typ` files). A `.typ` file opens with syntax highlighting straight away. The Typst compiler is a separate one-time download, so the app stays small for writers who never use Typst.
+Lattice also writes and builds [Typst](https://typst.app) documents (`.typ` files). A `.typ` file opens with syntax highlighting straight away. The Typst compiler is a separate download, so the app stays small for writers who never use Typst.
 
 ## Download Typst support
 
-The first time you build a Typst document, or it starts compiling as you type, Lattice asks to download Typst support, a one-time download of about 22 MB. **Download** fetches it, checks its signature and runs the build. **Not now** leaves the file as it was, with highlighting only; typing doesn't ask again until you restart Lattice, and the next build asks again. It is kept in your user data folder, not in the project, so every project and every later version of Lattice reuses it: download it once.
+The first time you build a Typst document, or it starts compiling as you type, Lattice asks to download Typst support, a download of about 22 MB. **Download** fetches it, checks its signature and runs the build. **Not now** leaves the file as it was, with highlighting only; typing doesn't ask again until you restart Lattice, and the next build asks again. It is kept in your user data folder, not in the project, so every project reuses it, and so does a later version of Lattice that can still talk to it. When an update can't, Lattice downloads the new one at your next build, without asking again; that build needs a connection.
 
 **Settings › Editor & builds › Typst support** shows whether it is installed, with **Download**, or **Download again** and **Remove**. Typst support is published for Macs with Apple silicon and for Intel Macs.
 
@@ -18,6 +18,7 @@ The first time you build a Typst document, or it starts compiling as you type, L
 ## Write and build
 
 - **Build and preview:** `⌘S`, the build button and automatic builds work as they do for LaTeX. Typst also compiles as you type: a moment after you stop, the PDF shows your edit, unsaved, and keeps its page and scroll position.
+- **Sync scrolling:** turn it on with the link button in the PDF toolbar or from the command palette (`⌘K`), and the source and the PDF scroll together. It needs one successful build and is in the Mac app. It follows the files your document reaches with `#include` of a written-out path. See [Building](building.md).
 - **Errors:** the build button and the problems card show Typst's errors and warnings with their file and line. Click one to jump to it.
 - **Source and PDF:** double-click a place in the PDF to put the cursor on that line of its source, even in a file you `#include`, or press `⌘⇧J` to mark the cursor's line in the PDF, or click a line number to mark that line. Edits you haven't saved count too; build the document once first.
 - **Go to definition:** hold `⌘` over a name your file defines, or over the path of an `#include`, and it is underlined; click it to jump to its definition or file. A colour such as `rgb("#hex")` shows a swatch before it.

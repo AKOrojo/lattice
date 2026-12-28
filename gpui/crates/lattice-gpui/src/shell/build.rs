@@ -13,13 +13,12 @@
 //! so its preview follows the typing: a short pause after an edit to a `.typ`
 //! file runs a live build, which saves nothing and redraws the PDF in place.
 
-use std::{collections::HashMap, time::Duration};
+use std::time::Duration;
 
 use futures::{StreamExt as _, channel::mpsc, channel::oneshot};
 use gpui::{App, AppContext as _, AsyncWindowContext, Context, Entity, WeakEntity, Window};
 use lattice_core::latex::{self, BuildStep, BuildSteps};
 use lattice_core::project::is_typst_path;
-use lattice_core::typst_wire::Reply;
 use lattice_i18n::{n, t, tr};
 use lattice_ui::components::ToastLevel;
 
@@ -27,7 +26,9 @@ mod automatic;
 mod compiled;
 mod current;
 mod oplog;
+mod reading;
 mod request;
+mod typst;
 
 pub(super) use current::OnceBuilds;
 pub(crate) use current::editor_blocker as current_document_blocker;
@@ -138,27 +139,7 @@ impl Shell {
         } else {
             Self::save_dirty(&editors, cx)
         };
-        let saved: HashMap<String, String> = editors
-            .iter()
-            .filter_map(|editor| {
-                let editor = editor.read(cx);
-                let relative = editor.relative().to_ascii_lowercase();
-                (relative.ends_with(".tex")
-                    || relative.ends_with(".bib")
-                    || is_typst_path(&relative))
-                .then(|| {
-                    (
-                        editor.relative().to_string(),
-                        editor.editor().read(cx).text(cx),
-                    )
-                })
-            })
-            .collect();
-        let overlay: HashMap<String, String> = saved
-            .iter()
-            .filter(|(path, _)| is_typst_path(path))
-            .map(|(path, text)| (path.clone(), text.clone()))
-            .collect();
+        let (saved, overlay, typed) = reading::open_sources(&editors, cx);
         let root = project.read(cx).root().to_path_buf();
         let mut files = Vec::new();
         flatten(project.read(cx).files(), &mut files);
@@ -181,7 +162,7 @@ impl Shell {
         let live_preview = self.live_preview.clone();
         // Typst documents compile in the helper Typst support installs
         // (`crate::typst`); without it, the build asks to download it.
-        let typst = crate::typst::binary(cx);
+        let typst_helper = crate::typst::binary(cx);
         self.build_task = Some(cx.spawn_in(window, async move |this, cx| {
             for save in saves {
                 if let Err(error) = save.await {
@@ -246,7 +227,7 @@ impl Shell {
             }
             this.update(cx, |this, _| this.build_pass_started()).ok();
             // Read once the saves are over: what they wrote is what compiles.
-            let Ok(buffers) = this.update(cx, |this, cx| this.scroll_buffers(cx)) else {
+            let Ok(buffers) = this.update(cx, |this, cx| this.scroll_buffers(typed, cx)) else {
                 return;
             };
             // latexmk reads the inputs after this: the live preview's token
@@ -268,8 +249,13 @@ impl Shell {
                             &files,
                             &saved,
                         );
-                        let scroll =
-                            table_of(&root, &result.root_document, pdf_digest.as_deref(), buffers);
+                        let scroll = table_of(
+                            &root,
+                            &result.root_document,
+                            None,
+                            pdf_digest.as_deref(),
+                            buffers,
+                        );
                         return Ok(Finished {
                             scroll,
                             result,
@@ -284,23 +270,20 @@ impl Shell {
                     let before = fingerprint_pdfs(&root, &candidates);
                     let mut needs_typst = false;
                     let target = target(open_document.as_deref(), retried);
+                    let mut typeset = None;
                     let result = match latex::choose_document(&root, target) {
-                        Ok((document, one_off)) if is_typst_path(&document) => Ok(match &typst {
-                            Some(binary) => crate::typst::helper::build(
-                                binary, &root, &document, &overlay, one_off,
-                            )
-                            .unwrap_or_else(|failure| {
-                                // A helper from before this version's wire
-                                // protocol: download this version's again.
-                                needs_typst = failure.outdated;
-                                Reply::failed(failure.message).into_build(&root, &document, one_off)
-                            }),
-                            None => {
-                                needs_typst = true;
-                                Reply::failed(t!("Typst support isn’t installed").to_string())
-                                    .into_build(&root, &document, one_off)
-                            }
-                        }),
+                        Ok((document, one_off)) if is_typst_path(&document) => {
+                            let (result, table) = typst::compile(
+                                typst_helper.as_ref(),
+                                &root,
+                                &document,
+                                &overlay,
+                                one_off,
+                                &mut needs_typst,
+                            );
+                            typeset = table;
+                            Ok(result)
+                        }
                         _ => latex::build(
                             &root,
                             request.force,
@@ -321,8 +304,13 @@ impl Shell {
                             &files,
                             &saved,
                         );
-                        let scroll =
-                            table_of(&root, &result.root_document, pdf_digest.as_deref(), buffers);
+                        let scroll = table_of(
+                            &root,
+                            &result.root_document,
+                            typeset,
+                            pdf_digest.as_deref(),
+                            buffers,
+                        );
                         Finished {
                             scroll,
                             result,
@@ -547,13 +535,14 @@ impl Shell {
                     }
                 });
                 if wrote_pdf {
-                    // A restated failure leaves the PDF before it, which
-                    // keeps its own table.
-                    if result.success || rewritten {
-                        let root = project.read(cx).root();
-                        let pdf = root.join(&result.root_document).with_extension("pdf");
-                        self.keep_scroll_table(pdf, pdf_digest.as_deref(), scroll, cx);
-                    }
+                    self.keep_scroll_table(
+                        &result.root_document,
+                        result.success,
+                        rewritten,
+                        pdf_digest.as_deref(),
+                        scroll,
+                        cx,
+                    );
                     self.read_compounds(
                         result.root_document.clone(),
                         result.aux_folder.clone(),
