@@ -33,7 +33,7 @@ use language::ToOffset as _;
 use language::{Anchor, Point as BufferPoint};
 use lattice_core::project::EditorComment;
 use lattice_editor::{
-    decorations::Band,
+    decorations::{Band, BandShape},
     gutter::{GutterMark, GutterShape},
     hover::{HoverProvider, HoverTarget},
 };
@@ -56,9 +56,6 @@ use crate::annotations::{
 const MARKS: &str = "annotations";
 const DRAFT: &str = "annotation-draft";
 pub(crate) const PINS: &str = "annotation-pins";
-/// The rule under an annotation's mark, which also sets how far the mark's
-/// tint reaches below the type (`decorations::band_rects`).
-pub(super) const MARK_RULE: Pixels = px(1.5);
 /// How long after the last keystroke the notes are placed again.
 const SETTLE: Duration = Duration::from_millis(300);
 
@@ -208,8 +205,7 @@ impl EditorPanel {
                 Band {
                     range: range.clone(),
                     tint: mark.tint,
-                    rule: mark.rule,
-                    thickness: MARK_RULE,
+                    shape: BandShape::Note,
                 }
             })
             .collect();
@@ -265,8 +261,8 @@ impl EditorPanel {
         });
     }
 
-    /// The draft's passage, marked as the Tauri app's `.editor-comment-draft`:
-    /// the accent's soft wash over a 2px rule in the accent.
+    /// The draft's passage: it keeps looking selected while the note is
+    /// written, though the keyboard is in the note.
     fn draft_band(&self, cx: &App) -> Vec<Band> {
         let Some(draft) = &self.annotations.draft else {
             return Vec::new();
@@ -276,12 +272,10 @@ impl EditorPanel {
         if range.is_empty() {
             return Vec::new();
         }
-        let palette = cx.palette();
         vec![Band {
             range,
-            tint: palette.accent_soft,
-            rule: palette.accent,
-            thickness: px(2.),
+            tint: gpui::transparent_black(),
+            shape: BandShape::Selection,
         }]
     }
 
@@ -450,6 +444,7 @@ impl EditorPanel {
             _field: subscription,
         });
         self.place_annotations(cx);
+        self.forward_latex_annotations(cx);
         cx.notify();
         true
     }
@@ -457,6 +452,25 @@ impl EditorPanel {
     /// Whether a note is being written.
     pub fn composing_annotation(&self) -> bool {
         self.annotations.draft.is_some()
+    }
+
+    /// The passage a note is being written on, as `EditorCommentDraft` has it
+    /// (offsets in UTF-16), for a page that draws it itself; null without one.
+    pub(super) fn draft_passage(&self, cx: &App) -> serde_json::Value {
+        let Some(draft) = &self.annotations.draft else {
+            return serde_json::Value::Null;
+        };
+        let snapshot = self.buffer.read(cx).snapshot();
+        let text = self.buffer.read(cx).text();
+        let units = model::Utf16::new(&text);
+        serde_json::json!({
+            "path": self.relative,
+            "from": units.to_units(draft.range.start.to_offset(&snapshot)),
+            "to": units.to_units(draft.range.end.to_offset(&snapshot)),
+            "quote": draft.quote,
+            "prefix": draft.prefix,
+            "suffix": draft.suffix,
+        })
     }
 
     /// Save the note being written: a new annotation on its passage, or,
@@ -526,6 +540,7 @@ impl EditorPanel {
         if let Some(id) = added {
             self.annotations.draft = None;
             self.place_annotations(cx);
+            self.forward_latex_annotations(cx);
             window.focus(&self.editor.focus_handle(cx), cx);
             cx.emit(EditorPanelEvent::Annotation(AnnotationRequest::Created(
                 id.clone(),
@@ -559,6 +574,7 @@ impl EditorPanel {
             return;
         };
         self.place_annotations(cx);
+        self.forward_latex_annotations(cx);
         if !outside {
             window.focus(&self.editor.focus_handle(cx), cx);
         }

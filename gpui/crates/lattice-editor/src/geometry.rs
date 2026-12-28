@@ -136,7 +136,7 @@ impl Frame {
             .map(|step| {
                 let row = DisplayRow(base.row().0 + from.row - below + step);
                 // A continuation row's indent is read from the row above it,
-                // as in `range_rows`.
+                // as in `rows_between`.
                 let left = if step == 0 {
                     from.column
                 } else {
@@ -153,21 +153,17 @@ impl Frame {
         (base, rows)
     }
 
-    /// Where the buffer range from `start` to `end` starts and ends on each
-    /// display row it takes: one per line, or more where the soft wrap
-    /// breaks a line. A row it only touches (a range ending at a line's
-    /// start) is left out.
-    pub fn range_rows(
+    /// Where the range from `from` to `to` starts and ends on each display
+    /// row it takes: one per line, or more where the soft wrap breaks a line.
+    /// A row with nothing of the range on it, such as the one a range ending
+    /// at a line's start only touches, is included.
+    pub fn rows_between(
         &self,
-        start: language::Point,
-        end: language::Point,
+        from: editor::DisplayPoint,
+        to: editor::DisplayPoint,
     ) -> Vec<(editor::DisplayPoint, editor::DisplayPoint)> {
         use editor::{DisplayPoint, display_map::DisplayRow};
         let display = &self.display.display_snapshot;
-        let (from, to) = (
-            start.to_display_point(display),
-            end.to_display_point(display),
-        );
         (from.row().0..=to.row().0)
             .map(|row| {
                 // Zed's `soft_wrap_indent(row)` is the indent of the row
@@ -190,7 +186,6 @@ impl Frame {
                     DisplayPoint::new(DisplayRow(row), right),
                 )
             })
-            .filter(|(left, right)| right.column() > left.column())
             .collect()
     }
 

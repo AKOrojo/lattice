@@ -16,7 +16,7 @@
 
 use std::ops::Range;
 
-use similar::{Algorithm, DiffOp, capture_diff_slices};
+use similar::{Algorithm, DiffTag, capture_diff_slices};
 
 /// `base[base_from..base_to]` became `current[from..to]`. Either side may be
 /// empty, never both.
@@ -127,42 +127,43 @@ fn changed_runs(a: &[&str], b: &[&str], limit: usize) -> Vec<Run> {
             b_to: b.len(),
         }];
     }
-    let mut runs: Vec<Run> = Vec::new();
+    // Only which items left `a` and which arrived in `b` is taken from the
+    // ops: similar 2.7.0 leaves an op's position on the other side stale after
+    // sliding it, which puts a change where it is not.
+    let mut deleted = vec![false; a.len()];
+    let mut inserted = vec![false; b.len()];
     for op in capture_diff_slices(Algorithm::Myers, a, b) {
-        let (old, new) = match op {
-            DiffOp::Equal { .. } => continue,
-            DiffOp::Delete {
-                old_index,
-                old_len,
-                new_index,
-            } => (old_index..old_index + old_len, new_index..new_index),
-            DiffOp::Insert {
-                old_index,
-                new_index,
-                new_len,
-            } => (old_index..old_index, new_index..new_index + new_len),
-            DiffOp::Replace {
-                old_index,
-                old_len,
-                new_index,
-                new_len,
-            } => (
-                old_index..old_index + old_len,
-                new_index..new_index + new_len,
-            ),
-        };
-        match runs.last_mut() {
-            Some(last) if last.a_to == old.start && last.b_to == new.start => {
-                last.a_to = old.end;
-                last.b_to = new.end;
+        if op.tag() != DiffTag::Equal {
+            if op.tag() != DiffTag::Insert {
+                deleted[op.old_range()].fill(true);
             }
-            _ => runs.push(Run {
-                a_from: old.start,
-                a_to: old.end,
-                b_from: new.start,
-                b_to: new.end,
-            }),
+            if op.tag() != DiffTag::Delete {
+                inserted[op.new_range()].fill(true);
+            }
         }
+    }
+    let mut runs: Vec<Run> = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() || j < b.len() {
+        let (a_from, b_from) = (i, j);
+        while i < a.len() && deleted[i] {
+            i += 1;
+        }
+        while j < b.len() && inserted[j] {
+            j += 1;
+        }
+        if (i, j) == (a_from, b_from) {
+            // The kept items pair off in order.
+            i += 1;
+            j += 1;
+            continue;
+        }
+        runs.push(Run {
+            a_from,
+            a_to: i,
+            b_from,
+            b_to: j,
+        });
     }
     runs
 }
@@ -389,23 +390,6 @@ pub fn base_after(base: &str, before: &str, after: &str) -> (String, bool) {
     advanced_base(base, &hunks(base, before), &edits_between(before, after))
 }
 
-/// What a hunk did, for its hover card: inserted, deleted or replaced text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Described {
-    Inserted(String),
-    Deleted(String),
-    Replaced(String, String),
-}
-
-pub fn describe(base: &str, current: &str, hunk: &Hunk) -> Described {
-    let (removed, added) = (hunk.removed(base), hunk.added(current));
-    match (removed.is_empty(), added.is_empty()) {
-        (true, _) => Described::Inserted(added.to_string()),
-        (_, true) => Described::Deleted(removed.to_string()),
-        _ => Described::Replaced(removed.to_string(), added.to_string()),
-    }
-}
-
 /// The hunk at `at` (touching either end counts), or with `after` the first
 /// after it.
 pub fn hunk_at(hunks: &[Hunk], at: usize, after: bool) -> Option<usize> {
@@ -421,7 +405,21 @@ pub fn hunk_at(hunks: &[Hunk], at: usize, after: bool) -> Option<usize> {
 
 /// The change after (`forward`) or before the selection `from..to`,
 /// wrapping round at the ends (`moveToChange`).
-pub fn step(hunks: &[Hunk], from: usize, to: usize, forward: bool) -> Option<usize> {
+pub fn step_from(
+    hunks: &[Hunk],
+    selection: std::ops::Range<usize>,
+    head: usize,
+    forward: bool,
+) -> Option<usize> {
+    // The caret rests at the start of the change it was taken to, so the
+    // change it is on, not the selection, is where the next one is counted
+    // from: from inside an insertion the plain rule would return it again.
+    let origin =
+        hunk_at(hunks, head, false).map_or(selection, |index| hunks[index].from..hunks[index].to);
+    step(hunks, origin.start, origin.end, forward)
+}
+
+fn step(hunks: &[Hunk], from: usize, to: usize, forward: bool) -> Option<usize> {
     if hunks.is_empty() {
         return None;
     }
@@ -628,5 +626,124 @@ mod tests {
         assert_eq!(step(&found, 0, 0, false), Some(1));
         assert_eq!(hunk_at(&found, found[1].to, false), Some(1));
         assert_eq!(hunk_at(&found, 1, true), Some(0));
+    }
+
+    /// The ask keeps accept and reject as they are: each change is its own
+    /// stretch of the two texts, so putting them all back gives the base.
+    #[test]
+    fn changes_never_touch_and_rejecting_them_all_gives_the_base_back() {
+        const SEED: u64 = 0x1a77_ba5e;
+        const WORDS: [&str; 8] = ["the ", "cat", " ", "\n", "新", "法。", "\\emph{x} ", "."];
+        // SplitMix64, so a failing case comes back from its seed alone.
+        let mut state = SEED;
+        let mut below = move |bound: usize| {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ (z >> 31)) % bound as u64) as usize
+        };
+        for case in 0..20_000 {
+            let base: Vec<&str> = (0..below(60)).map(|_| WORDS[below(8)]).collect();
+            let mut current = String::new();
+            for word in &base {
+                match below(8) {
+                    0 => {}
+                    1 => current.push_str(WORDS[below(8)]),
+                    2 => {
+                        current.push_str(word);
+                        current.push_str(WORDS[below(8)]);
+                    }
+                    _ => current.push_str(word),
+                }
+            }
+            let base = base.concat();
+            let found = hunks(&base, &current);
+            assert!(
+                found
+                    .windows(2)
+                    .all(|pair| pair[0].to < pair[1].from && pair[0].base_to < pair[1].base_from),
+                "seed {SEED:#x} case {case}: changes touch, {base:?} -> {current:?}: {found:?}"
+            );
+            assert_eq!(
+                apply(&current, &reject_all_edits(&base, &found)),
+                base,
+                "seed {SEED:#x} case {case}: {current:?}"
+            );
+        }
+    }
+
+    /// The ask: with five changes, five presses of next go through them in
+    /// turn and the sixth is back at the first, the caret resting at the
+    /// start of each with nothing selected.
+    #[test]
+    fn next_goes_through_every_change_before_any_comes_round_again() {
+        const SEED: u64 = 0x1a77_57e9;
+        const WORDS: [&str; 8] = ["the ", "cat", " ", "\n", "新", "法。", "\\emph{x} ", "."];
+        // SplitMix64, so a failing case comes back from its seed alone.
+        let mut state = SEED;
+        let mut below = move |bound: usize| {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ (z >> 31)) % bound as u64) as usize
+        };
+        for case in 0..3_000 {
+            let base: Vec<&str> = (0..below(60)).map(|_| WORDS[below(8)]).collect();
+            let mut current = String::new();
+            for word in &base {
+                match below(8) {
+                    0 => {}
+                    1 => current.push_str(WORDS[below(8)]),
+                    2 => {
+                        current.push_str(word);
+                        current.push_str(WORDS[below(8)]);
+                    }
+                    _ => current.push_str(word),
+                }
+            }
+            let base = base.concat();
+            let found = hunks(&base, &current);
+            if found.is_empty() {
+                continue;
+            }
+            // Where the writer's caret and selection happen to be at first.
+            let at: Vec<usize> = (0..=current.len())
+                .filter(|&at| current.is_char_boundary(at))
+                .collect();
+            for forward in [true, false] {
+                let tail = below(at.len());
+                let mut head = at[tail];
+                let mut selection = head..at[tail + below(at.len() - tail)];
+                let mut visited = Vec::new();
+                for _ in 0..=found.len() {
+                    let index = step_from(&found, selection.clone(), head, forward)
+                        .expect("a change to go to");
+                    head = found[index].from;
+                    selection = head..head;
+                    assert_eq!(
+                        hunk_at(&found, head, false),
+                        Some(index),
+                        "seed {SEED:#x} case {case}: the change gone to is the current one, \
+                         {base:?} -> {current:?}"
+                    );
+                    visited.push(index);
+                }
+                let turn = |k: usize| {
+                    let shift = if forward {
+                        k
+                    } else {
+                        found.len() * (k / found.len() + 1) - k
+                    };
+                    (visited[0] + shift) % found.len()
+                };
+                assert_eq!(
+                    visited,
+                    (0..=found.len()).map(turn).collect::<Vec<_>>(),
+                    "seed {SEED:#x} case {case}: {base:?} -> {current:?}"
+                );
+            }
+        }
     }
 }
