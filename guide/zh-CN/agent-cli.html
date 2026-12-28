@@ -226,12 +226,23 @@ main.home-page ul li a:first-child:hover { text-decoration: underline; }
 <p>每个登记都指向同一个固定的程序: Lattice 支持目录里的桥接程序链接(<code>…/app.leo1oel.lattice/bin/lattice-mcp-bridge</code>), Lattice 每次启动都会把它重新指向自己 app 里的桥接程序。所以挪动或更新 Lattice 不会让登记失效。在 Windows 和 Linux 上, 这个固定的程序是一份拷贝, 而不是链接: Windows 上建符号链接需要开启开发者模式, Linux 的 AppImage 每次启动都挂在新的位置、退出就消失。Windows 放在 <code>%LOCALAPPDATA%\app.leo1oel.researchwriter\bin\lattice-mcp-bridge.exe</code>, Linux 放在 <code>~/.local/share/app.leo1oel.researchwriter/bin/lattice-mcp-bridge</code>。agent 打开期间会一直运行桥接程序, 而 Windows 不允许覆盖正在运行的程序, 所以更新时会先把旧文件改名挪开, 再放入新文件, 下次启动时删掉挪开的文件。
 不同系统的 agent 列表不同: Claude Desktop 只有 macOS 和 Windows 版。Windows 上找命令时, 会读注册表里用户和系统的 <code>PATH</code>, 再加上 <code>%APPDATA%\npm</code>、<code>%USERPROFILE%\.local\bin</code>、scoop 的 <code>shims</code> 和 <code>.bun\bin</code>, 依次尝试 <code>.exe</code> 和 <code>.cmd</code>。「连接」只登记 Windows 本机的 agent; WSL 里的 agent 用 <code>/mnt/c/…</code> 路径运行同一个桥接程序, <strong>其他 Agent</strong> 一行会把这个路径和 Windows 路径一起列出。
 桥接程序只负责转发消息: 它通过宿主写在该目录里的会话文件(权限 <code>0600</code>)找到正在运行的 Lattice, Lattice 退出再启动后, 它会自动连上新的会话。</p>
-<p>Lattice 没开时, 桥接程序会立刻回答 agent 的启动并列出工具; 调用会返回「Lattice 没有运行」, 打开 Lattice 后再调用即可。由 Lattice 自己的助手面板启动的 agent 不会从桥接程序得到工具, 因为面板已经有了。</p>
+<p>Lattice 没开时, 桥接程序会立刻回答 agent 的启动并列出工具; 调用会返回「Lattice 没有运行」, 打开 Lattice 后再调用即可。在 Mac 上 <code>open_project</code> 是例外: 它会自己启动 Lattice(见<a href="#%E6%89%93%E5%BC%80%E9%A1%B9%E7%9B%AE">打开项目</a>)。由 Lattice 自己的助手面板启动的 agent 不会从桥接程序得到工具, 因为面板已经有了。</p>
 <p>不在列表里的 agent, 在它注册 MCP 服务器的地方把桥接程序路径作为命令填入, 不带参数。只有终端、没有 MCP 的程序可以运行 <code>lattice-mcp-bridge tools</code> 列出工具, 用 <code>lattice-mcp-bridge call &lt;工具&gt; &#39;{&quot;path&quot;: &quot;main.tex&quot;}&#39;</code> 运行一个; 答复会打印出来, 调用被拒绝时退出状态为 1。</p>
 <p>验证: 在 Lattice 的终端里(<code>⌃`</code>)启动 <code>claude</code>, 让它读一个文件, 或者输入 <code>/mcp</code> 看 <code>lattice</code> 是否已连接。工具会显示为 <code>mcp__lattice__read_file</code> 等。</p>
 <h2 id="多个项目">多个项目<a class="anchor" href="#多个项目" aria-hidden="true">#</a></h2>
-<p>每个窗口、每个窗口里的每个项目标签页都能访问。<code>list_open</code> 列出窗口、它们的项目标签页、哪个窗口和标签页在最前面、每个项目的文件夹, 以及其中打开的各类文档。其他工具都可以带一个可选的 <code>project</code>(文件夹或项目名); 不带时, 调用会去你最近使用的窗口和那里最前面的项目。没有打开的项目会被拒绝, 答复里会列出已打开的项目。</p>
+<p>每个窗口、每个窗口里的每个项目标签页都能访问。<code>list_open</code> 列出窗口、它们的项目标签页、哪个窗口和标签页在最前面、每个项目的文件夹, 以及其中打开的各类文档。其他工具都可以带一个可选的 <code>project</code>(文件夹或项目名); 不带时, 调用会去你最近使用的窗口和那里最前面的项目。没有打开的项目会被拒绝, 答复里会列出已打开的项目; 在 Mac 上还会提示调用 <code>open_project</code>。</p>
 <p>后台标签页里的项目只有名字和文件夹: 它的文件、批注和引用可以读写, 但没有光标和选区可读, 因为它没有显示在屏幕上。<code>read_selection</code> 和 <code>read_document</code> 会如实说明, 而不是猜。</p>
+<h2 id="打开项目">打开项目<a class="anchor" href="#打开项目" aria-hidden="true">#</a></h2>
+<p>原生 Mac 版里, <code>open_project</code> 用项目名或文件夹打开项目, 所以 agent 可以处理你还没打开的项目, 通过 SSH、Lattice 没开时也行。</p>
+<ul>
+<li>Lattice 没在运行时会在后台启动: 你正在用的应用仍在最前面, 直接打开那个项目, 不恢复上次的项目, 也不显示欢迎页。其他调用都不会启动 Lattice, 连接 agent 和列出工具也不会。</li>
+<li>项目名在已打开和最近打开的项目里查找, 不区分大小写, 也不区分空格、连字符和下划线。一个名字对上两个文件夹时哪个都不打开, 只把两个列出来, 其中一个暂时不在(例如硬盘没接上)也一样; 一个都对不上时最多列出十个项目。直接给文件夹则任何项目都可以, 包括 Lattice 从没打开过的。</li>
+<li>已经打开的项目直接回答, 屏幕不变; 否则在新窗口打开, 排在当前窗口后面; 即使上次 Lattice 是全屏, 这里也用普通窗口。</li>
+<li>主目录、它的上级目录、桌面、下载、文稿、磁盘根目录和临时目录不会这样打开, 因为打开一个文件夹会往里写 <code>.research</code> 和 <code>.gitignore</code>。需要的话请你自己打开。</li>
+<li>MCP 宿主关闭时什么都不启动, 回答会说明到 <strong>设置 › AI 助手 › MCP</strong> 打开。</li>
+<li>Mac 上需要有用户登录着桌面。没有的话, 回答会说 Lattice 启动不了。</li>
+</ul>
+<p>在命令行里, <code>lattice-mcp-bridge call open_project &#39;{&quot;project&quot;: &quot;My Paper&quot;}&#39;</code> 效果一样。</p>
 <h2 id="它能做什么">它能做什么<a class="anchor" href="#它能做什么" aria-hidden="true">#</a></h2>
 <p>读取:</p>
 <ul>
@@ -266,7 +277,7 @@ main.home-page ul li a:first-child:hover { text-decoration: underline; }
 <li><code>interface_undo</code>、<code>interface_reset</code>——撤回最近一次改动, 或显示全部位置并去掉所有颜色。</li>
 </ul>
 <p>这四个工具也是 AI 助手面板自己的, 所以你也可以直接对面板说(&quot;把 Git 和历史按钮隐藏&quot;, &quot;去掉工作区&quot;)。每次改动都列在<strong>设置 › 外观 › 改动</strong>里, 署名是助手面板或做出改动的程序, 并带<strong>撤回</strong>。这些工具只在 Mac 原生版里有。</p>
-<p>其他都碰不到。项目外的路径会被拒绝, 想用 <code>..</code> 离开项目也一样。参考文献的 <code>.bib</code> 文件不可写: 条目只能通过 <code>cite</code> 和 <code>upgrade_bibliography</code> 加入, 这两个会解析并核实。图片、幻灯片和 Overleaf 都没有工具, 也打不开尚未打开的项目。写入不需要确认, 也不会离开项目或改动 <code>.bib</code> 文件。没有工具会写 <code>.research</code> 下的文件; 批注类工具只改批注列表, 它由 Lattice 自己保管在那里。</p>
+<p>其他都碰不到。项目外的路径会被拒绝, 想用 <code>..</code> 离开项目也一样。参考文献的 <code>.bib</code> 文件不可写: 条目只能通过 <code>cite</code> 和 <code>upgrade_bibliography</code> 加入, 这两个会解析并核实。图片、幻灯片和 Overleaf 都没有工具, 也没有工具能关闭或新建项目、退出 Lattice。写入不需要确认, 也不会离开项目或改动 <code>.bib</code> 文件。没有工具会写 <code>.research</code> 下的文件; 批注类工具只改批注列表, 它由 Lattice 自己保管在那里。</p>
 <p>可以同时连接多个程序, 最多 16 个。标题栏里的插头按钮按各自报上的名字列出它们, 每个都有 <strong>断开</strong>; 断开的程序要重新启动才会再连上。日志里会记下每次调用是哪个程序发起的。</p>
 <h2 id="三个系统的差别">三个系统的差别<a class="anchor" href="#三个系统的差别" aria-hidden="true">#</a></h2>
 <p>macOS 运行原生版, Windows 和 Linux 运行经典版。两者通过同一个程序 <code>lattice-mcp-bridge</code> 提供同一套协议和工具, 差别如下:</p>
@@ -299,7 +310,7 @@ main.home-page ul li a:first-child:hover { text-decoration: underline; }
 </tr>
 <tr>
 <td>工具</td>
-<td>全部 19 个, 外加原生版的窗口和面板工具</td>
+<td>全部 19 个, 原生版的窗口和面板工具, 外加 <code>open_project</code></td>
 <td>14 个: 19 个去掉 <code>comment</code>、<code>reply</code>、<code>ask</code>、<code>propose</code>、<code>wait_for_activity</code></td>
 <td>同样 14 个</td>
 </tr>
@@ -320,7 +331,7 @@ main.home-page ul li a:first-child:hover { text-decoration: underline; }
 <p>AI 助手面板的工具来自 Synara, 而 Synara 在自己的源码里声明这些工具, Lattice 以固定版本打包它。这个宿主在 Lattice 里声明工具, 所以两份清单是分别写的: 参考文献工具跑的是同一份代码(Lattice 两条路都会解析并核实每个引用), 但加到一边的工具不会自动出现在另一边。命令行工具拿到的是上面这些写作相关的工具; 面板保留它原有的幻灯片、图片和 Overleaf 工具; 白板和表格工具是面板自己的代码, 由 <code>create_document</code> 和 <code>edit_document</code> 调用。</p>
 <footer class="pager"><a rel="prev" href="agent.html"><small>上一页</small><span>AI 助手</span></a><a rel="next" href="overleaf.html"><small>下一页</small><span>Overleaf 同步</span></a></footer>
 </main>
-<aside class="toc" aria-label="本页目录"><div class="toc-title">本页目录</div><ol><li class="toc-h2"><a href="#连接-agent">连接 agent</a></li><li class="toc-h2"><a href="#多个项目">多个项目</a></li><li class="toc-h2"><a href="#它能做什么">它能做什么</a></li><li class="toc-h2"><a href="#三个系统的差别">三个系统的差别</a></li><li class="toc-h2"><a href="#日志">日志</a></li><li class="toc-h2"><a href="#与-ai-助手的工具差在哪里">与 AI 助手的工具差在哪里</a></li></ol></aside>
+<aside class="toc" aria-label="本页目录"><div class="toc-title">本页目录</div><ol><li class="toc-h2"><a href="#连接-agent">连接 agent</a></li><li class="toc-h2"><a href="#多个项目">多个项目</a></li><li class="toc-h2"><a href="#打开项目">打开项目</a></li><li class="toc-h2"><a href="#它能做什么">它能做什么</a></li><li class="toc-h2"><a href="#三个系统的差别">三个系统的差别</a></li><li class="toc-h2"><a href="#日志">日志</a></li><li class="toc-h2"><a href="#与-ai-助手的工具差在哪里">与 AI 助手的工具差在哪里</a></li></ol></aside>
 </div>
 </body>
 </html>
