@@ -210,7 +210,7 @@ main.home-page ul li a:first-child:hover { text-decoration: underline; }
 <li><strong>在这里删除文件时</strong>：<strong>先问我</strong>（默认）、<strong>Overleaf 上也删</strong> 或 <strong>Overleaf 上保留</strong>。无论选哪个，Overleaf 的历史里都留有副本。</li>
 <li><strong>暂停同步</strong> 停止同步，直到你点 <strong>继续同步</strong>；这一页也会显示上次同步的时间。</li>
 </ul>
-<p>在代理后面时，实时同步和其他 Overleaf 同步走同一个代理：<code>HTTPS_PROXY</code>、<code>ALL_PROXY</code> 和 <code>NO_PROXY</code>，或电脑网络设置里的 HTTPS 代理。只用 PAC 文件配置的代理读不到。</p>
+<p>在代理后面时，实时同步和其他 Overleaf 同步走同一个代理：<code>HTTPS_PROXY</code>、<code>ALL_PROXY</code> 和 <code>NO_PROXY</code>，没有这些变量时用电脑的网络设置。Mac 上包括用 PAC 文件配置的代理和不走代理的主机列表；Windows 和 Linux 上读不到 PAC 文件。</p>
 <p>要暂停一个项目的同步，打开标题栏 Overleaf 按钮的菜单（云朵旁边的小箭头），选 <strong>暂停同步</strong>。暂停期间，按钮显示一朵划掉的云，菜单里写着 <strong>同步已暂停</strong>，并换成 <strong>恢复同步</strong>；直接点云朵也会恢复同步。</p>
 <p>状态栏会显示文件是否已经到达 Overleaf：<strong>已保存并同步</strong>，或者还在路上时的 <strong>已保存，正在同步…</strong>。点它可以 <strong>暂停同步</strong>；显示 <strong>已保存，同步已暂停</strong> 时，点它可以 <strong>继续同步</strong>。项目菜单和命令面板（<code>⌘K</code>）里也有 <strong>暂停 Overleaf 同步</strong> 和 <strong>恢复 Overleaf 同步</strong>。暂停只对这个项目生效，重启后依然保持，直到你恢复。恢复后会立即同步（<strong>手动</strong> 模式下会打开 <strong>查看改动</strong>），暂停期间两边的改动按下面的规则合并。</p>
 <p>Overleaf 回复「请求过多」并给出等待时间时，实时同步会按这个时间等待，在 30 秒到 5 分钟之间。等待期间，把指针移到标题栏的 Overleaf 按钮上会显示 <strong>Overleaf 要求稍候，N 秒后重试</strong>，按钮上的圆点变成琥珀色，等待一结束，等着的同步就会立即发出。</p>
