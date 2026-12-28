@@ -44,6 +44,10 @@
 //! Lattice's session handshake, not an MCP message; the app refuses a
 //! connection whose token does not match.
 //!
+//! On Unix it relays the host's pings, and the client's responses to them
+//! (`server/liveness.rs`). A connection the host drops for not answering is
+//! joined again when the client next sends something, and not before.
+//!
 //! A program the writer disconnects from the title bar gets its socket closed
 //! and the same session still answers on a new one, so the bridge does not
 //! reconnect to a session it already held, on a call or by itself: only a
@@ -82,6 +86,14 @@ mod bridge_launch;
 #[allow(dead_code)]
 mod launch;
 
+#[path = "../bridge_link.rs"]
+mod link;
+
+// The wire the host's pings travel on.
+#[allow(dead_code)]
+#[path = "../server/liveness.rs"]
+mod liveness;
+
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -118,7 +130,7 @@ fn main() -> ExitCode {
 
 mod cli {
     use std::{
-        io::{BufRead, BufReader, Write},
+        io::BufRead,
         path::Path,
         sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
     };
@@ -127,6 +139,8 @@ mod cli {
 
     use super::{
         bridge_launch,
+        link::{Link, emit},
+        liveness,
         offline::{catalog, local_reply},
         session::{self, SessionFile},
     };
@@ -147,211 +161,6 @@ mod cli {
     /// by the time the writer has a project open.
     #[cfg(unix)]
     const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(500);
-
-    /// The host's end of the connection: a Unix socket, or on Windows the
-    /// named pipe. The pipe is opened as a file, and a synchronous handle is
-    /// right for it here: the bridge writes a request, then reads its answer,
-    /// and never reads and writes the same pipe at once.
-    #[cfg(unix)]
-    type Stream = std::os::unix::net::UnixStream;
-    #[cfg(windows)]
-    type Stream = std::fs::File;
-
-    #[cfg(unix)]
-    fn open_stream(socket: &Path, _: u32) -> std::io::Result<Stream> {
-        Stream::connect(socket)
-    }
-
-    /// Open the pipe. Between one client connecting and the host making the
-    /// next instance, every instance is busy; two agents starting together
-    /// meet that, so a busy pipe is retried for a moment.
-    #[cfg(windows)]
-    fn open_pipe(socket: &Path) -> std::io::Result<std::fs::File> {
-        use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
-
-        let mut attempts = 0;
-        loop {
-            match std::fs::OpenOptions::new().read(true).write(true).open(socket) {
-                Err(error)
-                    if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && attempts < 40 =>
-                {
-                    attempts += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(25));
-                }
-                other => return other,
-            }
-        }
-    }
-
-    /// Open the pipe, then ask the system which process serves it: another
-    /// program that created a pipe of the same name first is not Lattice, and
-    /// must not be sent the session token.
-    #[cfg(windows)]
-    fn open_stream(socket: &Path, host_pid: u32) -> std::io::Result<Stream> {
-        use std::os::windows::io::AsRawHandle as _;
-
-        use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
-
-        let pipe = open_pipe(socket)?;
-        let mut server = 0u32;
-        // SAFETY: the handle is the open pipe, and `server` is a local.
-        let known =
-            unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle().cast(), &mut server) } != 0;
-        if host_pid != 0 && (!known || server != host_pid) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "the pipe is not served by the Lattice process the session file names",
-            ));
-        }
-        Ok(pipe)
-    }
-
-    /// Write one line to the client, whole: the answers and the lines the
-    /// host sends on its own come from two threads, and their lines must not
-    /// run into each other.
-    fn emit(line: &str) -> std::io::Result<()> {
-        let mut out = std::io::stdout().lock();
-        writeln!(out, "{line}")?;
-        out.flush()
-    }
-
-    /// Whether a line from the host is one it sent without a request: it
-    /// names a method, where an answer carries a result or an error.
-    fn unsolicited(line: &str) -> bool {
-        serde_json::from_str::<Value>(line).is_ok_and(|message| message.get("method").is_some())
-    }
-
-    /// Where a link's answers come from. On Unix a thread reads the host's
-    /// lines as they arrive, so a notification reaches the client while the
-    /// client is idle. A Windows pipe is a synchronous handle, which queues a
-    /// write behind a read that waits: there the bridge reads only after it
-    /// has written, and relays what queued up while it was idle then.
-    #[cfg(unix)]
-    type Answers = std::sync::mpsc::Receiver<String>;
-    #[cfg(windows)]
-    type Answers = (std::io::Lines<BufReader<Stream>>, bool);
-
-    /// One connection to the host, past its handshake.
-    struct Link {
-        write: Stream,
-        answers: Answers,
-        token: String,
-        /// Set when the host's end closed, which the thread reading it sees
-        /// while the client is idle.
-        #[cfg(unix)]
-        ended: Arc<std::sync::atomic::AtomicBool>,
-    }
-
-    impl Link {
-        /// `relay`: pass the host's own lines on to stdout, which only the
-        /// MCP server does; the command-line forms print their own output.
-        /// `lost` is told when the connection ends, on Unix, where a thread
-        /// reads it.
-        fn open(
-            socket: &Path, token: &str, host_pid: u32, relay: bool, lost: Option<mpsc::Sender<()>>,
-        ) -> Result<Self, String> {
-            let stream = open_stream(socket, host_pid).map_err(|error| {
-                format!(
-                    "Lattice is not running with the MCP host on ({}): {error}",
-                    socket.display()
-                )
-            })?;
-            let answer = stream.try_clone().map_err(|error| error.to_string())?;
-            let mut write = stream;
-            let mut read = BufReader::new(answer).lines();
-            writeln!(write, "{}", json!({ "lattice": "hello", "token": token }))
-                .and_then(|()| write.flush())
-                .map_err(|_| "Lattice closed the session.".to_string())?;
-            let ready =
-                read.next().transpose().map_err(|error| error.to_string())?.unwrap_or_default();
-            let ready: Option<Value> = serde_json::from_str(&ready).ok();
-            if ready.as_ref().and_then(|ready| ready["lattice"].as_str()) != Some("ready") {
-                return Err("Lattice refused the session.".to_string());
-            }
-            #[cfg(unix)]
-            let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            #[cfg(unix)]
-            let answers = {
-                let (lines, answers) = mpsc::channel();
-                let ended = ended.clone();
-                std::thread::spawn(move || {
-                    for line in read.map_while(Result::ok) {
-                        if unsolicited(&line) {
-                            if relay {
-                                let _ = emit(&line);
-                            }
-                        } else if lines.send(line).is_err() {
-                            break;
-                        }
-                    }
-                    // Marked before `lost` is told, so the watcher it wakes
-                    // finds this link ended.
-                    ended.store(true, std::sync::atomic::Ordering::SeqCst);
-                    if let Some(lost) = lost {
-                        let _ = lost.send(());
-                    }
-                });
-                answers
-            };
-            // A pipe is read only during an exchange, so nothing sees its end
-            // while the client is idle.
-            #[cfg(windows)]
-            let answers = {
-                drop(lost);
-                (read, relay)
-            };
-            Ok(Self {
-                write,
-                answers,
-                token: token.to_string(),
-                #[cfg(unix)]
-                ended,
-            })
-        }
-
-        /// Whether the host's end has closed.
-        #[cfg(unix)]
-        fn ended(&self) -> bool {
-            self.ended.load(std::sync::atomic::Ordering::SeqCst)
-        }
-
-        fn send(&mut self, line: &str) -> Result<(), ()> {
-            writeln!(self.write, "{line}").map_err(|_| ())?;
-            self.write.flush().map_err(|_| ())
-        }
-
-        /// Send a message; when it takes an answer, the line that comes back.
-        /// `Err` means the connection is gone.
-        fn exchange(&mut self, line: &str, expects_reply: bool) -> Result<Option<String>, ()> {
-            self.send(line)?;
-            if !expects_reply {
-                return Ok(None);
-            }
-            self.answer().map(Some)
-        }
-
-        /// The next answer. A thread's end is the connection's.
-        #[cfg(unix)]
-        fn answer(&mut self) -> Result<String, ()> {
-            self.answers.recv().map_err(|_| ())
-        }
-
-        #[cfg(windows)]
-        fn answer(&mut self) -> Result<String, ()> {
-            let (lines, relay) = &mut self.answers;
-            loop {
-                match lines.next() {
-                    Some(Ok(line)) if unsolicited(&line) => {
-                        if *relay {
-                            let _ = emit(&line);
-                        }
-                    }
-                    Some(Ok(line)) => return Ok(line),
-                    _ => return Err(()),
-                }
-            }
-        }
-    }
 
     /// The running host's session now, if there is one. Never waits.
     fn running() -> Result<SessionFile, String> {
@@ -379,6 +188,9 @@ mod cli {
         /// behind the writer's back: only a new session, a restart, replaces
         /// it.
         cut_off: Option<String>,
+        /// Dropped for not answering pings: nothing joins again until the
+        /// client sends something, as a client that is gone never will.
+        parked: bool,
         /// The client's `initialize`, which introduces it on a new connection.
         initialize: Option<String>,
         /// What the client subscribed to, so that a connection made later (a
@@ -415,12 +227,37 @@ mod cli {
             }
         }
 
+        /// Let go of a connection that ended, remembering why.
+        fn lose(&mut self) {
+            if let Some(mut lost) = self.link.take() {
+                if lost.dropped_unanswered() {
+                    self.parked = true;
+                } else {
+                    self.cut_off = Some(lost.token);
+                }
+            }
+        }
+
         /// The answer to the client's `line` (`None` for a notification):
         /// Lattice's, or the bridge's own while Lattice is away.
         fn answer(&mut self, line: &str, message: &Value) -> Result<Option<String>, String> {
             // A notification (no `id`) takes no answer; waiting for one would
             // read the next answer into the wrong place.
-            let expects_reply = message.get("id").is_some();
+            // Nor does the client's response to a ping, which is only for a
+            // connection that is there.
+            let pong = liveness::answers_ping(message);
+            let expects_reply = message.get("id").is_some() && !pong;
+            if pong {
+                if let Some(open) = self.link.as_mut() {
+                    let _ = open.send(line);
+                }
+                return Ok(None);
+            }
+            self.parked = false;
+            #[cfg(unix)]
+            if self.link.as_ref().is_some_and(Link::ended) {
+                self.lose();
+            }
             let mut why = None;
             // Twice: a connection that turns out to be gone is replaced by
             // the new session of a Lattice that restarted.
@@ -449,7 +286,7 @@ mod cli {
                 match open.exchange(line, expects_reply) {
                     Ok(reply) => return Ok(reply),
                     Err(()) if self.fixed => return Err("Lattice closed the session.".to_string()),
-                    Err(()) => self.cut_off = self.link.take().map(|lost| lost.token),
+                    Err(()) => self.lose(),
                 }
             }
             let why = why.unwrap_or_else(|| bridge_launch::explain(NOT_RUNNING));
@@ -461,9 +298,13 @@ mod cli {
         #[cfg(unix)]
         fn rejoin(&mut self) -> bool {
             if self.link.as_ref().is_some_and(Link::ended) {
-                self.cut_off = self.link.take().map(|lost| lost.token);
+                self.lose();
             }
-            if self.link.is_some() || self.subscribed.is_empty() || self.initialize.is_none() {
+            if self.parked
+                || self.link.is_some()
+                || self.subscribed.is_empty()
+                || self.initialize.is_none()
+            {
                 return false;
             }
             if let Ok(session) = running()
@@ -539,6 +380,7 @@ mod cli {
             link,
             fixed: fixed.is_some(),
             cut_off: None,
+            parked: false,
             initialize: None,
             subscribed: Vec::new(),
             lost: nudge.clone(),

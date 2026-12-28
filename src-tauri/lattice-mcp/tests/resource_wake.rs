@@ -140,6 +140,8 @@ struct Client {
     bridge: Child,
     stdin: ChildStdin,
     lines: mpsc::Receiver<Value>,
+    /// The host's pings, which arrive between any two other lines.
+    pings: mpsc::Receiver<Value>,
     next: u64,
 }
 
@@ -155,12 +157,14 @@ fn client(session_file: &Path) -> Client {
     let stdin: ChildStdin = bridge.stdin.take().unwrap();
     let stdout: ChildStdout = bridge.stdout.take().unwrap();
     let (send, lines) = mpsc::channel();
+    let (pinging, pings) = mpsc::channel();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let _ = send.send(serde_json::from_str(&line).unwrap());
+            let line: Value = serde_json::from_str(&line).unwrap();
+            let _ = if line["method"] == "ping" { &pinging } else { &send }.send(line);
         }
     });
-    Client { bridge, stdin, lines, next: 0 }
+    Client { bridge, stdin, lines, pings, next: 0 }
 }
 
 impl Client {
@@ -169,7 +173,7 @@ impl Client {
     }
 
     /// Send a request and return its answer, skipping nothing: a line that
-    /// is not the answer is a failure here.
+    /// is neither the answer nor a ping is a failure here.
     fn ask(&mut self, method: &str, params: Value) -> Value {
         self.next += 1;
         let id = self.next;
@@ -402,4 +406,55 @@ fn a_program_the_writer_disconnected_stays_out_until_lattice_restarts() {
     let _ = program.bridge.kill();
     program.bridge.wait().unwrap();
     second.stop();
+}
+
+impl Client {
+    /// The host's next ping, as the bridge relays it.
+    fn pinged(&mut self) -> Value {
+        self.pings.recv_timeout(WAIT).expect("a ping")
+    }
+
+    fn pong(&mut self, ping: &Value) {
+        writeln!(self.stdin, "{}", json!({ "jsonrpc": "2.0", "id": ping["id"], "result": {} }))
+            .unwrap();
+    }
+}
+
+// LATT-959: a program dropped for not answering may only have been paused, so
+// its bridge connects again when it next asks, and not before: the bridge of a
+// program that is gone would otherwise put it straight back in the list.
+#[test]
+fn a_bridge_dropped_for_silence_comes_back_only_when_its_client_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let session_file = dir.path().join("session.json");
+    let mut host = host(dir.path(), dir.path());
+    publish(dir.path(), &host, &session_file);
+
+    let mut client = client(&session_file);
+    client.ask("initialize", json!({ "clientInfo": { "name": PROGRAM } }));
+    client.notify("notifications/initialized");
+    let first = client.pinged();
+    client.pong(&first);
+    client.ask("resources/subscribe", json!({ "uri": resource_wire::REQUESTS_URI }));
+    let connection = host.joined.recv_timeout(WAIT).unwrap();
+
+    let mut dropped = Vec::new();
+    while dropped.is_empty() {
+        dropped = host.stopper.sweep();
+        if dropped.is_empty() {
+            client.pinged();
+        }
+    }
+    assert_eq!(dropped, vec![connection]);
+    // Longer than the watcher's half second between looks.
+    assert!(host.joined.recv_timeout(Duration::from_secs(2)).is_err(), "it stays away");
+
+    let call = json!({ "jsonrpc": "2.0", "id": 99, "method": "resources/list" });
+    writeln!(client.stdin, "{call}").unwrap();
+    let answer = client.lines.recv_timeout(WAIT).expect("an answer");
+    assert_eq!(answer["result"]["resources"][0]["uri"], resource_wire::REQUESTS_URI, "{answer}");
+    let again = host.joined.recv_timeout(WAIT).unwrap();
+    assert_ne!(again, connection);
+    assert_eq!(host.subscribed.try_iter().count(), 2, "subscribed again");
+    host.stop();
 }
