@@ -1,0 +1,1 @@
+import{Ga as e,Ka as t}from"./shiki-stubs-clQRzjLQ.js";e();export{t as default};

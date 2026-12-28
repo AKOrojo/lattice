@@ -1,1 +1,0 @@
-import{Gc as e,Kc as t}from"./shiki-stubs-B5Brk_PD.js";e();export{t as default};

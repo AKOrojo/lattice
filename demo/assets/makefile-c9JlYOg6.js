@@ -1,0 +1,1 @@
+import{n}from"./rolldown-runtime-tkvu1Uhr.js";import{bo as t,yo as e}from"./shiki-stubs-clQRzjLQ.js";function r(){return(r=n((()=>{e()})))()}r();export{t as default};

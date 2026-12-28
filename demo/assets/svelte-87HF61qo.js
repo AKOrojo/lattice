@@ -1,0 +1,1 @@
+import{Fr as e,Ir as t}from"./shiki-stubs-clQRzjLQ.js";e();export{t as default};

@@ -1,0 +1,1 @@
+import{t as e}from"./app--RD38_Yp.js";await e();
