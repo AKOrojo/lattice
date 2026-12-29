@@ -9,7 +9,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import type { VisualMarkdownEditorProps } from "../visual-editor-props";
 import { CANONICAL } from "./canonical-meta";
 import { draftKey, inTable, lineBefore, lineIsEmpty, lockDraft, showsSame, withoutEmptyLine } from "./draft-lock";
-import { addAt, asMarkdown, draftChange, draftMarkdown, draftPosition, type DraftPoint } from "./draft-publication";
+import { addAt, asMarkdown, draftChange, draftMarkdown, draftPosition, type DraftPoint, type DraftWrite } from "./draft-publication";
 import { adoptNodes, openMarkdown, type MarkdownBaseline } from "./markdown-document";
 import { openOptions } from "./open-options";
 import type { SourceMap } from "./source-map";
@@ -21,7 +21,7 @@ export type DraftHost = {
   accepted: string;
   baseline: MarkdownBaseline | null;
   dirty: boolean;
-  publish: (next: string, expected: string, at?: number) => boolean;
+  publish: (next: string, expected: string, draft?: { at: number; replaced: string }) => boolean;
 };
 
 /** What the draft asks of the editor around it. */
@@ -70,10 +70,10 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
   }
 
   /** Publish drafted Markdown; the document is read again only where it would look different. */
-  function commit(host: Host, { next, at }: { next: string; at: number }) {
+  function commit(host: Host, { next, at, replaced }: DraftWrite) {
     const { editor } = host;
     // A refusal brings the host's text back, and the page takes that.
-    if (!editor || !host.draft || !host.publish(next, host.accepted, host.draft.at)) return false;
+    if (!editor || !host.draft || !host.publish(next, host.accepted, { at: host.draft.at, replaced })) return false;
     const opened = openMarkdown(next, editor.schema, openOptions(host.props));
     if ("unavailable" in opened || !showsSame(opened.doc, editor.state.doc)) {
       around.load(host, next);

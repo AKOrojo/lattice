@@ -22,8 +22,6 @@ mod count;
 mod keys;
 mod page;
 
-pub(crate) use keys::Refused;
-
 gpui::actions!(
     lattice,
     [
@@ -138,11 +136,6 @@ impl EditorPanel {
         };
         self.clear_the_caret_line(window, cx);
         self.clear_the_page_caret_line(cx);
-        if let Some(page) = self.markdown_document().cloned()
-            && self.document_view() != Some(DocumentView::Source)
-        {
-            page.update(cx, |page, cx| page.show_page_draft_card(cx));
-        }
         cx.notify();
     }
 
@@ -182,18 +175,14 @@ impl EditorPanel {
         if !self.can_draft(cx) {
             return;
         }
-        // A `.tex` file's Visual page drafts in place. Elsewhere the source
-        // takes a visual view's place, at the page's caret, before the gate
-        // reads it.
-        // The gate reads the source editor's caret: take the page's there. A
-        // Markdown page then writes through the gate itself; the source takes
-        // any other visual view's place.
+        // A Markdown page and a `.tex` file's Visual view draft in place;
+        // elsewhere the source takes a visual view's place. The gate reads the
+        // source editor's caret, so the page's is taken there first.
         let at = self.page_caret(cx);
         let on_page = self.shows_latex_visual(cx);
-        self.draft_session.source_only = !on_page;
-        self.draft_session.page_composing = false;
         let paged = self.has_markdown_page();
-        self.draft_session.source_only = !paged;
+        self.draft_session.source_only = !(paged || on_page);
+        self.draft_session.page_composing = false;
         self.sync_latex_view(window, cx);
         let came_from = self
             .views
@@ -218,11 +207,10 @@ impl EditorPanel {
             .update(cx, |lattice, cx| lattice.start_draft(file, window, cx));
         // Conflict choices show only where the file can be edited.
         self.paint_conflicts(cx);
-        self.focus_writing(window, cx);
         if let Some(page) = self.markdown_document().cloned() {
             self.show_page_draft(&page, cx);
         }
-        self.focus_draft_surface(window, cx);
+        self.focus_writing(window, cx);
         let tick = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
@@ -251,7 +239,7 @@ impl EditorPanel {
         });
         // Vim starts in insert mode. The editor has to be drawn before it
         // can take the action.
-        if !on_page {
+        if !on_page && !self.drafts_in_page() {
             cx.on_next_frame(window, |this, window, cx| {
                 if let Some(gate) = this.draft_gate(cx)
                     && !gate.update(cx, |gate, cx| gate.takes_input(window, cx))
@@ -323,12 +311,10 @@ impl EditorPanel {
         let Some(gate) = self.draft_gate(cx) else {
             return;
         };
-        let composing = gate.update(cx, |gate, cx| gate.composing(window, cx));
-        let focused = self.editor.focus_handle(cx).is_focused(window);
-        // A page's composition is let finish while the page is up.
-        let page_composing = self.draft_session.page_composing && self.shows_latex_visual(cx);
         let page = self.markdown_document().map(|page| page.read(cx));
-        let page_composing = page.is_some_and(|page| page.composing_in_page());
+        // A page's composition is let finish while the page is up.
+        let page_composing = page.is_some_and(|page| page.composing_in_page())
+            || (self.draft_session.page_composing && self.shows_latex_visual(cx));
         let page_focused = page
             .and_then(|page| page.focus_handle(cx))
             .is_some_and(|focus| focus.contains_focused(window, cx));

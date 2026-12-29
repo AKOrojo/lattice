@@ -1,6 +1,8 @@
-//! Drafting in a `.tex` file's Visual page: the page keeps to the writing
-//! point (`src/editor/latex/draft-gate.ts`), and the panel takes from it only
-//! text put in there, through the same gate as the source's typing.
+//! Drafting in a visual page: a Markdown file's visual editor
+//! (`src/editor/markdown/engine/draft-lock.ts`) or a `.tex` file's Visual view
+//! (`src/editor/latex/draft-gate.ts`). The page keeps to the writing point, and
+//! the panel takes from it only text put in there, through the same gate as the
+//! source's typing.
 
 use editor::MultiBufferOffset;
 use gpui::{Context, Entity, Focusable as _, Window};
@@ -8,15 +10,59 @@ use language::OffsetUtf16;
 use lattice_editor::draft::page_insertion;
 use serde_json::{Value, json};
 
-use super::{EditorPanel, keys::Refused};
-use crate::structured::{PageWrite, StructuredDocument};
+use super::{State, keys::Refused};
+use crate::editor_panel::{DocumentView, EditorPanel, views::is_html};
+use crate::structured::{PageDraft, PageWrite, StructuredDocument};
 
 impl EditorPanel {
+    /// Whether this file's visual view is the Markdown page.
+    pub(super) fn has_markdown_page(&self) -> bool {
+        self.views.is_some() && !self.is_bib() && !is_html(&self.path)
+    }
+
+    /// Whether the writer's next words go into the Markdown page rather than
+    /// the source editor.
+    pub(super) fn drafts_in_page(&self) -> bool {
+        self.markdown_document().is_some()
+            && match self.document_view() {
+                Some(DocumentView::Preview) => true,
+                Some(DocumentView::Source) | None => false,
+                Some(_) => self.draft_session.page_caret.is_some(),
+            }
+    }
+
     /// The keyboard back where the writer writes.
     pub(super) fn focus_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.focus_visual_page(window, cx) {
+        let page = self
+            .markdown_document()
+            .filter(|_| self.drafts_in_page())
+            .and_then(|document| document.read(cx).focus_handle(cx));
+        if let Some(focus) = page {
+            window.focus(&focus, cx);
+        } else if !self.focus_visual_page(window, cx) {
             window.focus(&self.editor.focus_handle(cx), cx);
         }
+    }
+
+    /// The writing point in the file, in UTF-16 units, while a draft runs.
+    pub(crate) fn draft_at(&self, cx: &gpui::App) -> Option<usize> {
+        let point = self.draft_gate(cx)?.read(cx).point(cx);
+        let text = self.buffer.read(cx).snapshot();
+        Some(text.as_rope().offset_to_offset_utf16(point).0)
+    }
+
+    /// Start or end the Markdown page's lock with the draft's.
+    pub(crate) fn show_page_draft(
+        &mut self,
+        document: &Entity<StructuredDocument>,
+        cx: &mut Context<Self>,
+    ) {
+        let draft = self.draft_at(cx);
+        let source = self.buffer.read(cx).text();
+        let focus = self.drafts_in_page();
+        document.update(cx, |document, cx| {
+            document.set_page_draft(draft, source, focus, cx)
+        });
     }
 
     /// Tell the Visual page where a running draft writes. Deferred: views
@@ -47,6 +93,7 @@ impl EditorPanel {
         document.update(cx, |document, cx| document.set_draft(draft, cx));
     }
 
+    /// Keep the page's caret line above the start card.
     pub(super) fn clear_the_page_caret_line(&mut self, cx: &mut Context<Self>) {
         if let Some(document) = self
             .latex_visual_document()
@@ -54,6 +101,13 @@ impl EditorPanel {
             .cloned()
         {
             document.update(cx, |document, cx| document.clear_draft_card(cx));
+        }
+        if let Some(document) = self
+            .markdown_document()
+            .filter(|_| self.document_view() != Some(DocumentView::Source))
+            .cloned()
+        {
+            document.update(cx, |document, cx| document.show_page_draft_card(cx));
         }
     }
 
@@ -80,12 +134,14 @@ impl EditorPanel {
 
     /// A page's edit while drafting: only text put in at the writing point is
     /// taken, and the page gets the buffer's text back for anything else.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::editor_panel) fn take_draft_page_edit(
         &mut self,
         document: &Entity<StructuredDocument>,
         base: &str,
         source: &str,
         claim: Option<&PageWrite>,
+        join: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -107,6 +163,7 @@ impl EditorPanel {
                 gate.write_from_page(
                     &written,
                     &replaced,
+                    join,
                     window,
                     cx,
                     |editor, range, window, cx| {
@@ -118,90 +175,14 @@ impl EditorPanel {
                 )
             })
         });
-        if !kept {
-            let current = self.buffer.read(cx).text();
-            document.update(cx, |document, cx| document.resend_source(current, cx));
-//! Drafting in a Markdown file's visual page. The page locks itself
-//! (`src/editor/markdown/engine/draft-lock.ts`); here it is told where the
-//! writing point is, and what it sends is checked again by the gate.
-
-use gpui::{Context, Entity, Focusable as _, Window};
-
-use super::{State, keys::Refused};
-use crate::editor_panel::{DocumentView, EditorPanel, views::is_html};
-use crate::structured::{PageDraft, StructuredDocument};
-
-impl EditorPanel {
-    /// Whether this file's visual view is the Markdown page.
-    pub(super) fn has_markdown_page(&self) -> bool {
-        self.views.is_some() && !self.is_bib() && !is_html(&self.path)
-    }
-
-    /// Whether the writer's next words go into the Markdown page rather than
-    /// the source editor.
-    pub(super) fn drafts_in_page(&self) -> bool {
-        self.markdown_document().is_some()
-            && match self.document_view() {
-                Some(DocumentView::Preview) => true,
-                Some(DocumentView::Source) | None => false,
-                Some(_) => self.draft_session.page_caret.is_some(),
-            }
-    }
-
-    /// Put the keyboard back on the surface being written in.
-    pub(super) fn focus_draft_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let page = self
-            .markdown_document()
-            .filter(|_| self.drafts_in_page())
-            .and_then(|document| document.read(cx).focus_handle(cx));
-        let focus = page.unwrap_or_else(|| self.editor.focus_handle(cx));
-        window.focus(&focus, cx);
-    }
-
-    /// The writing point in the file, in UTF-16 units, while a draft runs.
-    pub(crate) fn draft_at(&self, cx: &gpui::App) -> Option<usize> {
-        let point = self.draft_gate(cx)?.read(cx).point(cx);
-        let text = self.buffer.read(cx).snapshot();
-        Some(text.as_rope().offset_to_offset_utf16(point).0)
-    }
-
-    /// Start or end the page's lock with the draft's.
-    pub(crate) fn show_page_draft(
-        &mut self,
-        document: &Entity<StructuredDocument>,
-        cx: &mut Context<Self>,
-    ) {
-        let draft = self.draft_at(cx);
-        let source = self.buffer.read(cx).text();
-        let focus = self.drafts_in_page();
-        document.update(cx, |document, cx| {
-            document.set_draft(draft, source, focus, cx)
-        });
-    }
-
-    /// The page's edit during a draft: the gate takes an addition at the
-    /// writing point, and anything else gets the buffer's text back.
-    pub(crate) fn take_drafted_page_edit(
-        &mut self,
-        document: &Entity<StructuredDocument>,
-        base: &str,
-        source: &str,
-        at: Option<usize>,
-        join: Option<bool>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let taken = self.draft_gate(cx).zip(at).is_some_and(|(gate, at)| {
-            gate.update(cx, |gate, cx| {
-                gate.page_edit(base, source, at, join.unwrap_or(false), window, cx)
-            })
-        });
         let at = self.draft_at(cx);
         let current = self.buffer.read(cx).text();
+        // The Markdown page sends the whole file: one written beside what came
+        // in meanwhile has to take that too.
+        let behind = self.markdown_document() == Some(document) && current != source;
         document.update(cx, |document, cx| {
             document.draft_moved(at);
-            // Refused, or written beside what came in meanwhile: the page takes the file.
-            if !taken || current != source {
+            if !kept || behind {
                 document.resend_source(current, cx);
             }
         });
@@ -214,14 +195,7 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) {
         match event {
-            PageDraft::Refused(kind) => self.show_refusal(
-                match kind.as_str() {
-                    "cut" => Refused::Cut,
-                    "undo" => Refused::Undo,
-                    _ => Refused::Delete,
-                },
-                cx,
-            ),
+            PageDraft::Refused(kind) => self.page_draft_refused(kind, cx),
             PageDraft::Finished => self.page_finished(window, cx),
             // The page cannot write this file: the source stands in for it.
             PageDraft::Unavailable => {

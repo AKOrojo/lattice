@@ -52,7 +52,7 @@
  *   md:draft-card                        the start card is up: keep the caret's line above it
  *   md:print, md:print-done   Export PDF's copy of the document for paper (`print.tsx`)
  * Page to host:
- *   md:change         { source, base, at, join }  the whole file after an edit made against `base`;
+ *   md:change         { source, base, at, replaced, join }  the whole file after an edit made against `base`;
  *                     `join` when it falls in the previous edit's undo group (`undo-group.ts`)
  *   md:undo, md:redo
  *   md:table-widths   { tables }        a drag or a fit changed the file's saved tables: the
@@ -426,7 +426,7 @@ function Markdown() {
   // New text lays the blocks out again.
   useEffect(() => { splitScrollRef.current?.invalidate(); }, [settled]);
 
-  const onChangeMarkdown = useCallback((nextBody: string, expectedBody: string, at?: number) => {
+  const onChangeMarkdown = useCallback((nextBody: string, expectedBody: string, draft?: { at: number; replaced: string }) => {
     const base = sourceRef.current;
     const splice = spliceMarkdownBody(base, markdownFrontmatterEnd(base), expectedBody, nextBody);
     if (!splice) return false;
@@ -435,7 +435,7 @@ function Markdown() {
     markEcho(next);
     sourceRef.current = next;
     dispatch({ type: "source", source: next });
-    host().post("md:change", { source: next, base, at: at == null ? undefined : markdownFrontmatterEnd(base) + at, join: undoGrouping.next(base, next, performance.now()) });
+    host().post("md:change", { source: next, base, at: draft && markdownFrontmatterEnd(base) + draft.at, replaced: draft?.replaced, join: undoGrouping.next(base, next, performance.now()) });
     return true;
   }, [markEcho]);
 

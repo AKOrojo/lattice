@@ -166,14 +166,8 @@ impl EditorPanel {
         }
     }
 
-    /// Say in the status bar why a key did nothing.
-    pub(super) fn say_refused(&mut self, refused: Refused, cx: &mut Context<Self>) {
-            self.show_refusal(refused, cx);
-        }
-    }
-
     /// Say in the status bar why nothing happened.
-    pub(crate) fn show_refusal(&mut self, refused: Refused, cx: &mut Context<Self>) {
+    pub(super) fn say_refused(&mut self, refused: Refused, cx: &mut Context<Self>) {
         if let State::Running(running) = &mut self.draft_session.state {
             let fade = cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(NOTICE).await;
