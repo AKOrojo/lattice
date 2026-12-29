@@ -9,12 +9,14 @@
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Selection } from "@tiptap/pm/state";
 import { Transform } from "@tiptap/pm/transform";
+import { afterChild, blockAbove } from "./draft-caret";
 import { BREAK, insertionAt, type Insertion } from "./draft-lock";
 import { serializeMarkdown, type MarkdownBaseline } from "./markdown-document";
 import type { SourceMap } from "./source-map";
 
 /** The writing point as last published: in the Markdown, and in the document shown then. */
-export type DraftPoint = { at: number; doc: PmNode; pos: number };
+/** `lead` is what the line at the point still lacks before its first words. */
+export type DraftPoint = { at: number; doc: PmNode; pos: number; lead?: string };
 
 /** What was typed since `point`, or null for nothing. A long press also takes back one letter. */
 export function draftChange(point: DraftPoint, doc: PmNode): Insertion | null {
@@ -64,8 +66,17 @@ function standIn(doc: PmNode, from: number, to: number) {
   return { doc: transform.doc, texts: spans.map((span) => span.text) };
 }
 
-/** A pipe ends a table cell unless it is already escaped. */
-const inCell = (text: string) => text.replace(/(\\*)\|/g, (pipe, slashes: string) => (slashes.length % 2 ? pipe : `${slashes}\\|`));
+/** A pipe ends a table cell unless it is already escaped, by a backslash typed now or `before`. */
+function inCell(text: string, before = "") {
+  const slashed = /\\*$/.exec(before)![0];
+  return (slashed + text).replace(/(\\*)\|/g, (pipe, slashes: string) => (slashes.length % 2 ? pipe : `${slashes}\\|`)).slice(slashed.length);
+}
+
+/** `text` as it goes into the Markdown at `point`: after what its line lacks, and within its cell. */
+export function atPoint(accepted: string, point: DraftPoint, text: string, cell: boolean): string {
+  const lead = point.lead && !(point.lead === " " && /^\s/.test(text)) ? point.lead : "";
+  return lead + (cell ? inCell(text, accepted.slice(0, point.at)) : text);
+}
 
 /** The Markdown with `change` in it, and the writing point after it. */
 export function draftMarkdown(accepted: string, baseline: MarkdownBaseline, doc: PmNode, pos: number, point: DraftPoint, change: Insertion) {
@@ -96,12 +107,18 @@ export function draftMarkdown(accepted: string, baseline: MarkdownBaseline, doc:
       // The typed characters below are written whatever the serializer refuses.
     }
   }
-  return addAt(accepted, at, asMarkdown(change.text, code), change.removed);
+  return addAt(accepted, at, atPoint(accepted, point, asMarkdown(change.text, code), table), change.removed);
 }
 
 /** The document position to show for Markdown offset `at`. The offset, not this, decides where text is written. */
 export function draftPosition(doc: PmNode, map: SourceMap | null, at: number): number {
-  const offset = map?.text.startsWith("\uFEFF") ? at - 1 : at;
-  const pos = map?.offsetToPosition(offset, "backward") ?? map?.offsetToPosition(offset, "forward") ?? Selection.atEnd(doc).from;
-  return Selection.near(doc.resolve(pos), -1).from;
+  const bom = map?.text.startsWith("\uFEFF") ? 1 : 0;
+  const offset = at - bom;
+  let pos = map?.offsetToPosition(offset, "backward") ?? map?.offsetToPosition(offset, "forward") ?? null;
+  if (pos == null && map) {
+    // An empty heading or item, or a rule, holds nothing to map to: the end of its own block, else of the one above.
+    const block = blockAbove(doc, map, (child) => map.blockRange(child)!.from - bom <= offset);
+    if (block) pos = Selection.findFrom(doc.resolve(afterChild(doc, block.child)), -1, true)?.from ?? null;
+  }
+  return Selection.near(doc.resolve(pos ?? Selection.atEnd(doc).from), -1).from;
 }
