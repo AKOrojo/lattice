@@ -14,6 +14,7 @@ import remarkParse from "remark-parse";
 import remarkStringify from "remark-stringify";
 import { unified, type Processor } from "unified";
 import { autolinkLiteralSpans } from "./autolink-literal";
+import { TABLE_CLOSE, TABLE_OPEN } from "./columns-source";
 import { remarkLatexMath } from "./latex-math-syntax";
 
 /** Style the parser recorded for one node, carried on `node.data.lattice` through serialization. */
@@ -356,6 +357,11 @@ function latticeHandlers(mode: SerializeMode, stock: Record<string, Handle>): Re
       const body = component.children?.length ? state.containerFlow(node as Parameters<State["containerFlow"]>[0], info) : "";
       return body ? `${component.open}${component.lead}${body}${component.trail}${component.close}` : `${component.open}\n\n${component.close}`;
     },
+    // A row of columns: its cells one under the other, with no blank line between their tags.
+    latticeColumns(node, _parent, state, info) {
+      const cells = (node as unknown as { children: Parameters<State["handle"]>[0][] }).children;
+      return `${TABLE_OPEN}\n${cells.map((cell) => state.handle(cell, node as never, state, info)).join("\n")}\n${TABLE_CLOSE}`;
+    },
     latticeHighlight(node, _parent, state, info) {
       return `==${state.containerPhrasing(node as Parameters<State["containerPhrasing"]>[0], { ...info, before: "=", after: "=" })}==`;
     },
@@ -434,12 +440,18 @@ const listBelowText: Join = (left, right, parent) => (
   parent.type === "listItem" && left.type === "paragraph" && right.type === "list" && standsBelowText(right) ? 1 : undefined
 );
 
+/** `join` asked about what a block is: one written from its kept bytes travels as `html` (document-to-markdown.ts). */
+const asWritten = (join: Join): Join => (left, right, parent, state) => {
+  const real = (node: typeof left) => (node.data as { kept?: typeof left } | undefined)?.kept ?? node;
+  return join(real(left), real(right), parent, state);
+};
+
 /**
- * A block CommonMark reads as an HTML block: raw HTML, or a paragraph that is one tag alone, such as an image
- * written as `<img>`. A tag with text after it on its line starts a paragraph instead.
+ * A block CommonMark reads as an HTML block: raw HTML, a row of columns, or a paragraph that is one
+ * tag alone, such as an image written as `<img>`. A tag with text after it on its line starts a paragraph instead.
  */
 function opensHtml(block: { type: string; children?: unknown[] }): boolean {
-  if (block.type === "html") return true;
+  if (block.type === "html" || block.type === "latticeColumns") return true;
   const children = block.type === "paragraph" ? block.children ?? [] : [];
   if (children.length !== 1) return false;
   const only = children[0] as { type: string; value?: unknown };
@@ -545,7 +557,7 @@ function processorFor(mode: SerializeMode): Serializer {
   const probe = unified().use(remarkGfm, gfmOptions).use(remarkMath).freeze();
   ((probe.data("toMarkdownExtensions") ?? []) as Extension[]).forEach(collect);
   const built = unified()
-    .use(remarkStringify, { ...baseOptions, handlers: latticeHandlers(mode, stock), join: [authoredSpacing, listBelowText, tightItemMisreads(mode === "literal")] })
+    .use(remarkStringify, { ...baseOptions, handlers: latticeHandlers(mode, stock), join: [authoredSpacing, listBelowText, tightItemMisreads(mode === "literal")].map(asWritten) })
     .use(remarkGfm, gfmOptions)
     .use(remarkMath)
     .use(remarkPlainAutolinkLiterals)

@@ -7,6 +7,8 @@
  */
 import type { Mark as PmMark, Node as PmNode } from "@tiptap/pm/model";
 import { TableMap } from "@tiptap/pm/tables";
+import type { KeptSource } from "./columns-kept";
+import { CELL_CLOSE, cellOpen } from "./columns-source";
 import { closeColorSpan, foregroundColor, spanColor } from "./inline-color";
 import { UPPERCASE_CHECK, type LatticeNodeStyle } from "./markdown-syntax";
 import { imageKey, writeImageTag } from "./html-image";
@@ -18,7 +20,7 @@ import { semanticKey } from "./semantic-key";
 import { inferPaperSpans, sameSpans, writeLayoutMarker, type Span } from "./table-spans";
 
 /** A minimal mdast node shape; see the note on `Positioned` in markdown-to-document. */
-export type MdNode = { type: string; children?: MdNode[]; value?: string; data?: { lattice?: LatticeNodeStyle }; [key: string]: unknown };
+export type MdNode = { type: string; children?: MdNode[]; value?: string; data?: { lattice?: LatticeNodeStyle; kept?: MdNode }; [key: string]: unknown };
 
 export type SerializeOptions = {
   paperSpans?: boolean;
@@ -26,6 +28,8 @@ export type SerializeOptions = {
   authoredSpacing?: boolean;
   /** An edited component's body with its unchanged blocks in their own bytes, or null where it cannot be written so. */
   keptBody?: (component: PmNode) => string | null;
+  /** The bytes a block beside a move into or out of a column is written from (columns-kept.ts). */
+  kept?: KeptSource;
 };
 
 const styled = (node: MdNode, style: LatticeNodeStyle): MdNode => ({ ...node, data: { lattice: style } });
@@ -39,8 +43,14 @@ export function documentToMarkdownTree(nodes: readonly PmNode[], options: Serial
   return { type: "root", children: blocks(nodes, options) };
 }
 
-function blocks(nodes: readonly PmNode[], options: SerializeOptions): MdNode[] {
-  return nodes.filter((node) => !(node.type.name === "paragraph" && node.childCount === 0)).map((node) => block(node, options));
+/** `head` is a list item's first line, which stays a paragraph: the item's box is written only before one. */
+function blocks(nodes: readonly PmNode[], options: SerializeOptions, head?: PmNode | null): MdNode[] {
+  return nodes.filter((node) => !(node.type.name === "paragraph" && node.childCount === 0)).map((node) => {
+    const source = node === head ? null : options.kept?.(node) ?? null;
+    if (source === null) return block(node, options);
+    // Written as `html` so its bytes go out untouched; the blank lines around it are still those of what it is.
+    return spaced(node, { type: "html", value: source, data: { kept: block(node, { ...options, kept: undefined }) } }, options);
+  });
 }
 
 function block(node: PmNode, options: SerializeOptions): MdNode {
@@ -50,7 +60,7 @@ function block(node: PmNode, options: SerializeOptions): MdNode {
 function spaced(node: PmNode, written: MdNode, options: SerializeOptions): MdNode {
   const blankBefore = node.attrs.blankBefore as boolean | null;
   if (blankBefore == null || options.authoredSpacing === false) return written;
-  return { ...written, data: { lattice: { ...written.data?.lattice, blankBefore } } };
+  return { ...written, data: { ...written.data, lattice: { ...written.data?.lattice, blankBefore } } };
 }
 
 function unspacedBlock(node: PmNode, options: SerializeOptions): MdNode {
@@ -94,6 +104,8 @@ function unspacedBlock(node: PmNode, options: SerializeOptions): MdNode {
     }
     case "latticeComponent":
       return component(node, options);
+    case "latticeColumns":
+      return { type: "latticeColumns", children: node.children.map((cell) => column(cell, options)) };
     case "latticeFootnote": {
       const label = String(attrs.label ?? "");
       return { type: "footnoteDefinition", identifier: label.toLowerCase(), label, children: blocks(node.children, options) };
@@ -107,7 +119,7 @@ function unspacedBlock(node: PmNode, options: SerializeOptions): MdNode {
 }
 
 function listItem(node: PmNode, options: SerializeOptions): MdNode {
-  const children = blocks(node.children, options);
+  const children = blocks(node.children, options, node.firstChild);
   if (node.type.name !== "taskItem") return { type: "listItem", spread: Boolean(node.attrs.spread), checked: null, children };
   const uppercase = node.attrs.marker === UPPERCASE_CHECK && node.attrs.checked;
   if (node.firstChild?.childCount === 0) {
@@ -170,6 +182,14 @@ function component(node: PmNode, options: SerializeOptions): MdNode {
   const lead = inner?.match(/^[ \t]*\n(?:[ \t]*\n)?/)?.[0] ?? "\n\n";
   const trail = inner?.match(/\n(?:[ \t]*\n)?[ \t]*$/)?.[0] ?? "\n\n";
   return { type: "latticeComponent", open: openTag, close: closeTag, lead, trail, children: blocks(node.children, options) };
+}
+
+/** One column as a cell of the row's table: its exact body while that still means the same. */
+function column(node: PmNode, options: SerializeOptions): MdNode {
+  const tags = { type: "latticeComponent", open: cellOpen(Number(node.attrs.width)), close: CELL_CLOSE };
+  const inner = node.attrs.inner as string | null;
+  if (inner != null && node.attrs.bodyKey === semanticKey(node.children)) return { ...tags, inner };
+  return { ...tags, lead: "\n\n", trail: "\n\n", children: blocks(node.children, options) };
 }
 
 /**

@@ -387,7 +387,7 @@ here, with the requirement it rests on.
   **Enter** at the end of the text of a task item that draws a bullet or number starts a plain item after it, so the list goes on, as Enter in such an empty item does where lists fold; in a checklist of its own, and in the middle of the item's text, Enter keeps the box.
 - **List items with no text.**
   An item always starts with its text in the editor, but Markdown has no spelling for empty text, so an item whose text is cleared is written as its other blocks alone, on the marker's line (`1. 1. Collect papers`, `- > A note`, `- ## Methods`).
-  Where the block right after that empty text is an HTML block (pictures side by side among them), the empty text takes no line: the bullet or number stands at the top of the block, and the line shows while the focused editor's caret is in it.
+  Where the block right after that empty text is an HTML block (pictures side by side and a row of columns among them), the empty text takes no line: the bullet or number stands at the top of the block, and the line shows while the focused editor's caret is in it.
   The reader takes an item that opens with any other block as one with empty text followed by its blocks, so it reopens as it was saved.
   A heading underlined with `-` or `=` is the exception, since its first line is the item's own text: it stays source, unless the underline is a line of list markers (`-`, `1.`, `- -`), which is how earlier versions of the editor wrote an empty first nested item and is read again as one.
   A `*` list whose item opens with a `***` divider is saved with `-` bullets, since Markdown reads `* ***` as one divider.
@@ -1435,6 +1435,30 @@ Derived from: `src/editor/markdown/visual-markdown-editor.test.tsx:1246 "keeps a
 Derived from: `src/editor/markdown/visual-markdown-editor.test.tsx:2910 "loads %s through the host asset reader"`, `:2478`, `:2953 "expands a Markdown image beyond its rendered editor size"`,
 `:2975`, `:2998`, `:1952 "rests after a final image without selecting it when properties close"`, `:2004 "does not let embed or media components load local files or script schemes"`, `:1215`.
 
+**R-BLK-3b: Any blocks side by side, in columns.**
+A one-row HTML table, `<table><tr>` over two to four `<td valign="top" width="N%">` cells and closed by `</tr></table>`, with each tag on its own line and a blank line on both sides of a cell's Markdown, is a row of columns.
+Only that shape, every cell with a percentage width, is read as one; any other table stays HTML, byte for byte.
+`valign="top"` keeps a short column at the top on GitHub, which draws the table with its borders.
+- Dragging a block (paragraph, heading, list or list items, table, code, formula, quote, callout, fold or HTML) to the left or right edge of another block, or of a column, draws an upright drop line, and the release stands the two side by side or adds a column.
+  A block's middle still means a place above or below, and so does a drag that has not yet gone 16 px sideways from its press.
+  A block inside a list item, quote, callout or fold has sides of its own, and only that block joins the dropped one; the edge further out, of the list, takes the whole of it.
+  An item's own line has the list's sides, and the first row of a quote, callout or fold has the container's, as their grips do.
+  A fifth column does not fit, a row holding only pictures and pages takes no fifth of them, and a row, a footnote, front matter, a link reference definition and an HTML block with half a table's tags stay out of columns.
+  A row inside a list item, quote or footnote also takes no component, no HTML block running across a blank line and no one-line `<svg>`, which only the page and a component's body read whole.
+- A start edge is where a sideways drag picks a level (R-CHR-5): where a list stands at the pointer's height, a column's included, a dragged list or item is offered no start edge.
+  No other block is offered one within half a line of the foot of a list, quote, callout or fold, where it goes into it.
+- A move rewrites no block but the one moved: a block that gains or leaves a column is written from the bytes it was read from.
+- Every block in a column shows its own grip and can be dragged to another column, elsewhere in the row or onto a line of its own.
+  A column left empty goes, and a row left with one column becomes ordinary blocks.
+  The space before a column is that column's: its grip stands there.
+- Where every column of a row holds only pictures or pages after a move, the row is written as the one line of tags of R-BLK-3a.
+- When a column comes or goes, the widths are laid out evenly, adding up to 100 less 2 for each space.
+  A column moved whole within its row keeps its width, and widths the author wrote stay until then.
+- The same thin line as between pictures stands between two columns, from the top of the tallest to its bottom.
+  Dragging it, or the arrow keys with it focused, shares the width between those two only, none under 15; a double click evens them.
+  While it is dragged both widths show in percent, and "Same width" where it snaps level.
+- Every move, and every resize, is one undo step. A read-only view and a printed or exported page draw the columns side by side without the line.
+
 **R-BLK-3a: Pictures and pages side by side.**
 A block that is two to four `<img>` or `<iframe>` tags, each with a percentage `width`, is a row, drawn side by side with its tops level.
 It is read wherever HTML may stand, on one line or several, in a `<p>` or `<div>` wrapper, and whatever its widths add up to; drawing it changes no byte.
@@ -1828,11 +1852,12 @@ Derived from: `src/editor/markdown/visual-markdown-editor.test.tsx:3017 "opens l
 Derived from: `src/editor/markdown/visual-markdown-editor.test.tsx:2121,2089`; `src/editor/markdown/visual-link-hover.test.tsx:35,52,61,70,81,107,120`.
 
 **R-CHR-5: Block controls and drag.**
-- Hovering a list row, or any block, shows "Add block below" and one grip for it. This holds for
+- Hovering a list row, or any block, shows "Add block below" and one grip for it (R-BLK-3b names the exception). This holds for
   every row at every depth and for every block inside a list item, quote, callout or fold.
   Only one set shows at a time, except in a row of pictures and pages, whose items also show their own grip (R-BLK-3a).
 - The buttons stand in one column left of the outermost block (right of it in right-to-left text)
-  and move only vertically. In a list they stand left of the focus icon's place, and the drawn
+  and move only vertically, except in a row of columns, where they stand beside the block inside its
+  column, and columns after the first show the grip alone (R-BLK-3b). In a list they stand left of the focus icon's place, and the drawn
   icons of plus, grip, focus and bullet are one distance apart.
 - The first row of a list is the whole list's, and the first row of a quote or callout is the
   quote's or callout's. A list's first item is dragged by its bullet, number or task box.

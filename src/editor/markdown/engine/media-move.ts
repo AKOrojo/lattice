@@ -58,8 +58,8 @@ function imageSource(node: PmNode): string | null {
 }
 
 /** The picture or page at `place`, or null for anything a row cannot hold. */
-export function mediaAt(state: EditorState, place: MediaPlace): Media | null {
-  const node = state.doc.nodeAt(place.pos);
+export function mediaAt(doc: PmNode, place: MediaPlace): Media | null {
+  const node = doc.nodeAt(place.pos);
   if (!node) return null;
   if (place.index !== null) {
     const item = rowAt(node)?.items[place.index];
@@ -74,7 +74,7 @@ export function mediaAt(state: EditorState, place: MediaPlace): Media | null {
 const rawRow = (state: EditorState, source: string) => state.schema.nodes.latticeRawBlock!.create({ kind: "html" }, state.schema.text(source));
 
 /** An item on its own: a picture at its own size, a page across the line. */
-function standalone(state: EditorState, media: Media): PmNode {
+export function standalone(state: EditorState, media: Media): PmNode {
   if (media.tag === "iframe") return rawRow(state, resizeIframe(media.source, { width: "100%" }));
   const tag = new DOMParser().parseFromString(media.source, "text/html").body.firstElementChild!;
   const image = state.schema.nodes.image!.create({ src: tag.getAttribute("src"), alt: tag.getAttribute("alt") || null, title: tag.getAttribute("title") });
@@ -117,7 +117,7 @@ function removeBlock(transaction: Transaction, pos: number): void {
 }
 
 /** Take the item at `from` out of the document, evening what stays of its row. */
-function removeMedia(state: EditorState, transaction: Transaction, from: MediaPlace, pos: number, ratioOf: RatioOf): boolean {
+export function removeMedia(state: EditorState, transaction: Transaction, from: MediaPlace, pos: number, ratioOf: RatioOf): boolean {
   const node = transaction.doc.nodeAt(pos);
   if (!node) return false;
   if (from.index === null) {
@@ -158,7 +158,7 @@ function targetItems(state: EditorState, target: MediaTarget, ratioOf: RatioOf) 
     if (!row) return null;
     return { row, at: target.index, block: target.pos, items: row.items.map((item, index) => ({ media: item as Media, ratio: ratioOf({ pos: target.pos, index }) })) };
   }
-  const media = mediaAt(state, { pos: target.pos, index: null });
+  const media = mediaAt(state.doc, { pos: target.pos, index: null });
   if (!media) return null;
   let block = target.pos;
   if (node.type.name === "image") {
@@ -182,7 +182,7 @@ const select = (transaction: Transaction, pos: number): Transaction => {
  * where nothing would change or the row is full.
  */
 export function dropBeside(state: EditorState, from: MediaPlace, to: MediaTarget, ratioOf: RatioOf, copy = false): Transaction | null {
-  const moved = mediaAt(state, from);
+  const moved = mediaAt(state.doc, from);
   if (!moved) return null;
   // A copy adds to the row, so it takes the same path as joining another one.
   if (!copy && from.index !== null && "index" in to && from.pos === to.pos) {
@@ -213,7 +213,7 @@ export function dropBeside(state: EditorState, from: MediaPlace, to: MediaTarget
 
 /** A row's item dropped between blocks: it becomes a block of its own there. */
 export function dropOutOfRow(state: EditorState, from: MediaPlace, gap: number, ratioOf: RatioOf, copy = false): Transaction | null {
-  const moved = mediaAt(state, from);
+  const moved = mediaAt(state.doc, from);
   if (!moved || from.index === null || (gap === 0 && isFrontmatter(state.doc.firstChild))) return null;
   const block = standalone(state, moved);
   const $gap = state.doc.resolve(gap);
