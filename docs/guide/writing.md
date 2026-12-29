@@ -55,6 +55,7 @@ Writing begins at the caret, in any text file (`.tex`, `.md`, `.typ`, `.txt` and
 Writing begins at the caret, in any text file (`.tex`, `.md`, `.typ`, `.txt` and the rest).
 In a Markdown file you can write straight into the preview or the Split view's page; a `.tex` file's Visual view and an HTML preview switch to the source until the session ends.
 In the Markdown page, typed Markdown such as `## ` or `- ` takes effect as it would in the source, and formatting, block dragging and typing shortcuts that rewrite text are off.
+The `/`, `[[` and `@` menus don't open there, and a table takes no new rows or line breaks.
 
 While it runs:
 

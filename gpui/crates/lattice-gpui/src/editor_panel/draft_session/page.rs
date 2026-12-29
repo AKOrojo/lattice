@@ -186,20 +186,22 @@ impl EditorPanel {
         document: &Entity<StructuredDocument>,
         base: &str,
         source: &str,
+        at: Option<usize>,
         join: Option<bool>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let taken = self.draft_gate(cx).is_some_and(|gate| {
+        let taken = self.draft_gate(cx).zip(at).is_some_and(|(gate, at)| {
             gate.update(cx, |gate, cx| {
-                gate.page_edit(base, source, join.unwrap_or(false), window, cx)
+                gate.page_edit(base, source, at, join.unwrap_or(false), window, cx)
             })
         });
         let at = self.draft_at(cx);
         let current = self.buffer.read(cx).text();
         document.update(cx, |document, cx| {
             document.draft_moved(at);
-            if !taken {
+            // Refused, or written beside what came in meanwhile: the page takes the file.
+            if !taken || current != source {
                 document.resend_source(current, cx);
             }
         });
@@ -220,11 +222,18 @@ impl EditorPanel {
                 },
                 cx,
             ),
+            PageDraft::Finished => self.page_finished(window, cx),
             // The page cannot write this file: the source stands in for it.
             PageDraft::Unavailable => {
-                if !matches!(self.draft_session.state, State::Running(_)) {
+                let view = self.document_view();
+                let paged = self.drafts_in_page();
+                let State::Running(running) = &mut self.draft_session.state else {
+                    return;
+                };
+                if !paged {
                     return;
                 }
+                running.came_from = running.came_from.or(view);
                 self.draft_session.source_only = true;
                 self.set_document_view(DocumentView::Source, window, cx);
                 window.focus(&self.editor.focus_handle(cx), cx);

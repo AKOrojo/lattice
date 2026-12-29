@@ -28,6 +28,7 @@ import {
   moveTableRow, splitCurrentCell, tableContext, tableHasSpans,
 } from "../table-commands";
 import { jsonEqual } from "../../../../lib/equality";
+import { drafting } from "../draft-lock";
 
 type Geometry = {
   /** The column handle's center and the table's top edge, relative to the chrome layer. */
@@ -43,7 +44,7 @@ type Geometry = {
 };
 
 function measureTableGeometry(editor: Editor, layer: HTMLElement | null): Geometry | null {
-  if (!layer || editor.isDestroyed || !editor.isEditable) return null;
+  if (!layer || editor.isDestroyed || !editor.isEditable || drafting(editor.state)) return null;
   const { state, view } = editor;
   const context = tableContext(state);
   if (!context) return null;

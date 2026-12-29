@@ -1,0 +1,3 @@
+/* What a running draft would only refuse (draft-lock.ts). */
+.lx-md-editor [data-drafting] .lx-md-resize-handle { display: none; }
+.lx-md-editor .lx-md-surface[data-drafting] li[data-type="taskItem"] > label input { pointer-events: none; opacity: 0.5; }

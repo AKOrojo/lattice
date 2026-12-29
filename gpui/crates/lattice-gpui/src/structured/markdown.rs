@@ -68,6 +68,8 @@ pub enum MarkdownEvent {
     Edit {
         base: String,
         source: String,
+        /// Where in `base` a drafted page added its text, in UTF-16 units.
+        at: Option<usize>,
         join: Option<bool>,
         /// Where a drafting page says it wrote.
         draft: Option<PageWrite>,
@@ -518,6 +520,7 @@ impl StructuredDocument {
                 None => return,
             },
             "md:draft-unavailable" => MarkdownEvent::Draft(PageDraft::Unavailable),
+            "md:draft-finished" => MarkdownEvent::Draft(PageDraft::Finished),
             "md:undo" => MarkdownEvent::Undo,
             "md:redo" => MarkdownEvent::Redo,
             "md:view-in-source" => {

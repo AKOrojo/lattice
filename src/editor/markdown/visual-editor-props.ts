@@ -42,7 +42,8 @@ export type VisualMarkdownEditorProps = {
   text: string;
   activePath: string;
   projectRoot?: string;
-  onChangeMarkdown: (next: string, expected: string) => boolean;
+  /** `at` is where in `expected` a running draft added the text. */
+  onChangeMarkdown: (next: string, expected: string, at?: number) => boolean;
   onFlushPendingChange?: (flush: (() => boolean) | null) => void;
   optimizeForReading?: boolean;
   /**

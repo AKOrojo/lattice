@@ -4,6 +4,18 @@
 
 use std::ops::Range;
 
+/// The byte of `text` at its UTF-16 offset `at`, if a character starts there.
+pub fn byte_at(text: &str, at: usize) -> Option<usize> {
+    let mut units = 0;
+    for (byte, c) in text.char_indices() {
+        if units >= at {
+            return (units == at).then_some(byte);
+        }
+        units += c.len_utf16();
+    }
+    (units == at).then_some(text.len())
+}
+
 /// What `next` puts into `base`: the bytes of `base` it replaces and the new
 /// text, or `None` when it changes anything but an addition at byte `point`.
 /// The one replacement taken is macOS's: a held key swaps the letter just
@@ -24,7 +36,7 @@ pub fn page_insertion<'a>(
     }
     let last = last.filter(|last| last.is_alphabetic())?;
     let start = point.checked_sub(last.len_utf8())?;
-    if base.get(start..point)?.chars().next() != Some(last) {
+    if !base.get(start..point)?.starts_with(last) {
         return None;
     }
     replacing(start).filter(|(_, text)| {
@@ -49,6 +61,17 @@ mod tests {
             all.extend(grown.iter().cloned());
         }
         all
+    }
+
+    #[test]
+    fn a_utf16_offset_names_a_byte_only_between_characters() {
+        // One, two, three and four bytes; the last is two UTF-16 units.
+        let text = "aé中😀";
+        let found: Vec<_> = (0..7).map(|at| byte_at(text, at)).collect();
+        assert_eq!(
+            found,
+            [Some(0), Some(1), Some(3), Some(6), None, Some(10), None]
+        );
     }
 
     // Timed drafting rule 1: a page edit is applied only if it adds at the

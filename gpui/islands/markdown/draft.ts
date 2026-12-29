@@ -8,8 +8,18 @@ export type Draft = { at: number; focus: boolean } | null;
 type SourceAction = { type: "source"; source: string; draftAt?: number } | { type: "draft"; draft: Draft };
 
 /** The owner's new text, and a draft's start and end. Returns the listeners' stops. */
-export function followSource(markEcho: (source: string) => void, sourceRef: RefObject<string>, dispatch: (action: SourceAction) => void) {
+export function followSource(markEcho: (source: string) => void, sourceRef: RefObject<string>, dispatch: (action: SourceAction) => void, flush: () => void) {
   return [
+    // The editor's flush posts its md:change at once, ahead of the answer.
+    host().on("md:draft-finish", () => {
+      flush();
+      host().post("md:draft-finished");
+    }),
+    host().on("md:draft-card", () => {
+      const node = window.getSelection()?.focusNode;
+      const line = node instanceof Element ? node : node?.parentElement;
+      if (line && line.getBoundingClientRect().bottom > window.innerHeight / 2) line.scrollIntoView({ block: "center" });
+    }),
     host().on("doc:source", (payload) => {
       const { source, draftAt } = payload as { source: string; draftAt?: number };
       // While drafting the writing point counts in this very text, so it is taken at once.

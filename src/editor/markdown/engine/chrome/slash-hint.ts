@@ -18,6 +18,7 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { i18n } from "../../../../i18n";
+import { drafting } from "../draft-lock";
 
 /**
  * Stands in for the key in the translated sentence, so the key is drawn as a
@@ -36,6 +37,7 @@ const QUIET_BLOCKS = new Set(["listItem", "taskItem", "tableCell", "tableHeader"
 /** The start of the empty paragraph the hint belongs in, or null where it shows nowhere. */
 function slashHintAt(state: EditorState): number | null {
   const { selection } = state;
+  if (drafting(state)) return null;
   if (!(selection instanceof TextSelection) || !selection.empty) return null;
   const { $from } = selection;
   if ($from.parent.type.name !== "paragraph" || $from.parent.content.size > 0) return null;

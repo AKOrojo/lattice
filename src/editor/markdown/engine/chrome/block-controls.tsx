@@ -32,7 +32,7 @@ import { isMarqueeSelecting } from "./block-marquee";
 import { BlockMenu } from "./block-menu";
 import { rowKind, targetAt, type Target } from "./block-targets";
 import { beginItemDrag, isItemDragging } from "./item-drag";
-import { draftKey } from "../draft-lock";
+import { drafting } from "../draft-lock";
 
 export const BlockMoveKeymap = Extension.create({
   name: "latticeBlockMoves",
@@ -161,7 +161,7 @@ export function BlockControls({ editor, layer, host }: { editor: Editor; layer: 
       if (event.type === "mouseover" && at === pointer && !(event.target instanceof HTMLIFrameElement)) return;
       pointer = at;
       // An open menu keeps the controls it hangs from where they are.
-      if (menuOpen.current || isItemDragging(editor.view) || !editor.isEditable || draftKey.getState(editor.state)) return;
+      if (menuOpen.current || isItemDragging(editor.view) || !editor.isEditable || drafting(editor.state)) return;
       // A box being dragged over the blocks (block-marquee.ts) would have their controls flicker past it.
       if (isMarqueeSelecting(editor.view)) {
         clearTimeout(hideTimer.current);
@@ -214,7 +214,7 @@ export function BlockControls({ editor, layer, host }: { editor: Editor; layer: 
 
   if (!layer) return null;
   const blockMenu = menu && <BlockMenu editor={editor} position={menu.position} anchor={menu.anchor} container={layer} onClose={() => setMenu(null)} />;
-  if (!target || !target.element.isConnected || !target.column.isConnected || draftKey.getState(editor.state)) return blockMenu;
+  if (!target || !target.element.isConnected || !target.column.isConnected || drafting(editor.state)) return blockMenu;
   const origin = layer.getBoundingClientRect();
   const row = target.row?.element.isConnected ? target.row : undefined;
   // Controls sit before the block: on its left, or its right in right-to-left text.

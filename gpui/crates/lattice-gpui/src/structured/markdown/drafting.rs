@@ -12,6 +12,8 @@ pub enum PageDraft {
     Refused(String),
     /// It cannot write this file at all.
     Unavailable,
+    /// It has written everything it held, as the draft's end asked.
+    Finished,
 }
 
 #[derive(Default)]
@@ -52,6 +54,16 @@ impl StructuredDocument {
             json!({ "at": at, "source": source, "focus": focus }),
             cx,
         );
+    }
+
+    /// Ask the page for what it has not written yet; it answers `Finished`.
+    pub fn finish_page_draft(&mut self, cx: &mut Context<Self>) {
+        self.post("md:draft-finish", json!({}), cx);
+    }
+
+    /// Keep the caret's line above the start card.
+    pub fn show_page_draft_card(&mut self, cx: &mut Context<Self>) {
+        self.post("md:draft-card", json!({}), cx);
     }
 
     /// The writing point for the next text the page is sent.
