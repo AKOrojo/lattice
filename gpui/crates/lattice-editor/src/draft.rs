@@ -21,7 +21,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use editor::{Editor, EditorSettings, MultiBufferOffset, SelectionEffects, actions::ConfirmCompletion};
+use editor::{
+    Editor, EditorSettings, MultiBufferOffset, SelectionEffects, actions::ConfirmCompletion,
+};
 use gpui::{
     App, BorrowAppContext as _, Bounds, Context, DispatchPhase, ElementInputHandler, Entity,
     EntityId, EntityInputHandler, FocusHandle, Global, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -273,25 +275,37 @@ impl DraftGate {
         self.insert(&format!("\n{indent}"), window, cx);
     }
 
-    /// A visual page's edit, `next` made against `base`: written when it only
-    /// adds at the writing point, else refused.
+    /// A visual page's edit, `next` made against `base` by adding at its UTF-16
+    /// offset `at`: written at the writing point when that is all it does, else
+    /// refused. `base` may be behind the buffer, when a collaborator's or the
+    /// Agent's text came in meanwhile.
     pub fn page_edit(
         &mut self,
         base: &str,
         next: &str,
+        at: usize,
         join: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.buffer.read(cx).text() != base {
-            return false;
-        }
-        let point = self.point(cx);
         let last = self.written.chars().last();
-        let Some((replaced, text)) = page_edit::page_insertion(base, next, point, last) else {
+        let Some((replaced, text)) = page_edit::byte_at(base, at)
+            .and_then(|at| page_edit::page_insertion(base, next, at, last))
+        else {
             return false;
         };
         let swapped = !replaced.is_empty();
+        let point = self.point(cx);
+        let start = point.saturating_sub(replaced.len());
+        let now = self.buffer.read(cx).snapshot();
+        if !now
+            .text_for_range(start..point)
+            .flat_map(str::bytes)
+            .eq(base[replaced].bytes())
+        {
+            return false;
+        }
+        let replaced = start..point;
         if !join {
             self.buffer.update(cx, |buffer, _| {
                 buffer.finalize_last_transaction();

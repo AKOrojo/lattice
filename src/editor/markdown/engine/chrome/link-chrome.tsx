@@ -31,6 +31,7 @@ import { useChromeRequest, type ChromeHost } from "./chrome-host";
 import { loadLinkPreview, type LinkMetadata } from "./link-preview";
 import { PaperCard } from "./paper-card";
 import { popupMotionClassName } from "../../../../components/ui/popup-motion";
+import { drafting } from "../draft-lock";
 
 const UNSAFE_URL = /^\s*(?:javascript|vbscript|data|file):/i;
 const EXTERNAL_URL = /^(?:https?:|mailto:)/i;
@@ -75,6 +76,7 @@ function pathSuggestions(props: VisualMarkdownEditorProps, value: string): { hre
 /** Open the link editor for the link at, or the text selected around, the caret. */
 export function requestLinkEditor(editor: Editor, host: ChromeHost): boolean {
   const { state } = editor;
+  if (drafting(state)) return false;
   const { selection } = state;
   const { from, to, empty, $from } = selection;
   // A selected citation chip, or the caret right before or after one, edits the citation.
@@ -388,7 +390,7 @@ export function LinkHoverCard({ editor, host }: { editor: Editor; host: ChromeHo
   const { activePath, papers } = host.props();
   const paperId = hovered.citation ? parsePaperLinkPath(resolveProjectLink(activePath, hovered.href) ?? "")?.arxivId : undefined;
   const paper = paperId ? papers?.find((candidate) => candidate.arxivId === paperId) : undefined;
-  const editButton = editor.isEditable && (
+  const editButton = editor.isEditable && !drafting(editor.state) && (
     <button type="button" className="lx-md-link-card-edit" aria-label={t`Edit link`} title={t`Edit link`} onClick={edit}>
       <Pencil aria-hidden="true" />
     </button>

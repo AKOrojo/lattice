@@ -45,7 +45,7 @@ import { EngineChrome, EngineFindBar, createChrome } from "./chrome/engine-chrom
 import { watchPointerHold, type PointerHold } from "../../../lib/pointer-hold";
 import { CANONICAL } from "./canonical-meta";
 import { draftHost } from "./draft-host";
-import { draftLockExtension } from "./draft-lock";
+import { draftLockExtension, lineBefore, lineIsEmpty } from "./draft-lock";
 import type { DraftPoint } from "./draft-publication";
 import { replaceDocument } from "./replace-document";
 import "./lattice-visual-editor.css";
@@ -142,7 +142,9 @@ function reportSelection(host: Host) {
   if (!editor || editor.isDestroyed) return;
   const { selection } = editor.state;
   if (props.onCaretChange && !host.dirty) {
-    const caret = sourceMapOf(host)?.positionToRowColumn(selection.head);
+    // An empty line has no source of its own: the end of the line above stands for it.
+    const above = selection.empty && lineIsEmpty(editor.state.doc, selection.head) ? lineBefore(editor.state.doc, selection.head) : null;
+    const caret = sourceMapOf(host)?.positionToRowColumn(selection.head) ?? (above == null ? undefined : sourceMapOf(host)?.positionToRowColumn(above));
     const key = caret ? caret.join(":") : "";
     if (caret && key !== host.reported.caret) {
       host.reported.caret = key;
@@ -465,6 +467,10 @@ export function LatticeVisualMarkdownEditor(props: VisualMarkdownEditorProps): J
     paste: (editor, pasted) => {
       const served = hostOf<Host>(editor);
       if (served) draftSide.paste(served, pasted);
+    },
+    enter: (editor, paragraph) => {
+      const served = hostOf<Host>(editor);
+      if (served) draftSide.enter(served, paragraph);
     },
   })));
   const [reading] = useState(() => () => readingExtensions(labels, ime));

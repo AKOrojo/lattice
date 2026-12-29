@@ -37,6 +37,8 @@ const DURATIONS: [u16; 8] = [5, 10, 15, 25, 45, 60, 90, 0];
 const TICK: Duration = Duration::from_millis(250);
 /// Spec: changed text is saved this often while drafting, without a build.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
+/// How long the end of a draft waits for the page.
+const PAGE_ANSWER: Duration = Duration::from_millis(500);
 const NOTICE: Duration = Duration::from_millis(1600);
 const END_CARD: Duration = Duration::from_secs(10);
 
@@ -75,6 +77,8 @@ struct Running {
     notice: Option<(keys::Refused, Task<()>)>,
     /// The Markdown view to go back to.
     came_from: Option<DocumentView>,
+    /// An end waiting for the page's last words: whether time ran out.
+    finishing: Option<(bool, Task<()>)>,
     saved: Instant,
     /// The second the status bar last showed.
     shown: u64,
@@ -134,6 +138,11 @@ impl EditorPanel {
         };
         self.clear_the_caret_line(window, cx);
         self.clear_the_page_caret_line(cx);
+        if let Some(page) = self.markdown_document().cloned()
+            && self.document_view() != Some(DocumentView::Source)
+        {
+            page.update(cx, |page, cx| page.show_page_draft_card(cx));
+        }
         cx.notify();
     }
 
@@ -231,6 +240,7 @@ impl EditorPanel {
             confirming: false,
             notice: None,
             came_from,
+            finishing: None,
             saved: Instant::now(),
             shown: 0,
             inserting: true,
@@ -331,7 +341,7 @@ impl EditorPanel {
         // A composition under way is let finish; one left behind in another
         // file is committed by the end.
         if running.time_up() && !(composing && focused) && !page_composing {
-            self.end_draft(true, window, cx);
+            self.request_end(true, window, cx);
             return;
         }
         let second = running.elapsed().as_secs();
@@ -351,6 +361,43 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> Option<String> {
         self.end_draft(false, window, cx)
+    }
+
+    /// End the draft, after a Markdown page has written what it still holds:
+    /// those words count too.
+    fn request_end(&mut self, timed_out: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self
+            .markdown_document()
+            .filter(|_| self.has_markdown_page())
+            .cloned();
+        let State::Running(running) = &mut self.draft_session.state else {
+            return;
+        };
+        let Some(page) = page else {
+            self.end_draft(timed_out, window, cx);
+            return;
+        };
+        if running.finishing.is_some() {
+            return;
+        }
+        // A page that never answers does not hold the draft open.
+        let timeout = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(PAGE_ANSWER).await;
+            this.update_in(cx, |this, window, cx| this.page_finished(window, cx))
+                .ok();
+        });
+        running.finishing = Some((timed_out, timeout));
+        page.update(cx, |page, cx| page.finish_page_draft(cx));
+    }
+
+    fn page_finished(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let State::Running(Running {
+            finishing: Some((timed_out, _)),
+            ..
+        }) = &self.draft_session.state
+        {
+            self.end_draft(*timed_out, window, cx);
+        }
     }
 
     fn end_draft(

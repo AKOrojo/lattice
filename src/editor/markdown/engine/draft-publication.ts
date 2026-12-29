@@ -8,7 +8,7 @@
  */
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Selection } from "@tiptap/pm/state";
-import { insertionAt, type Insertion } from "./draft-lock";
+import { BREAK, insertionAt, type Insertion } from "./draft-lock";
 import { serializeMarkdown, type MarkdownBaseline } from "./markdown-document";
 import type { SourceMap } from "./source-map";
 
@@ -32,6 +32,11 @@ export function addAt(accepted: string, at: number, text: string, removed = ""):
   return { next: accepted.slice(0, from) + added + accepted.slice(at), at: from + added.length };
 }
 
+/** A change's text as Markdown: outside code, a new textblock is a new paragraph. */
+export const asMarkdown = (text: string, code = false) =>
+  // A line break that ends its paragraph would read back as a stray backslash.
+  text.replace(new RegExp(`(\\\\\n)+(?=${BREAK})`, "g"), "").replaceAll(BREAK, code ? "\n" : "\n\n");
+
 /** The Markdown with `change` in it, and the writing point after it. */
 export function draftMarkdown(accepted: string, baseline: MarkdownBaseline, doc: PmNode, pos: number, at: number, change: Insertion) {
   const $pos = doc.resolve(Math.min(pos, doc.content.size));
@@ -41,6 +46,12 @@ export function draftMarkdown(accepted: string, baseline: MarkdownBaseline, doc:
     code ||= Boolean($pos.node(depth).type.spec.code);
     table ||= $pos.node(depth).type.spec.tableRole === "table";
   }
+  // Written on an empty line of the source, its breaks are partly there already.
+  const before = accepted.slice(0, at).replace(/\r\n/g, "\n");
+  if (change.text.startsWith(BREAK) && (at === 0 || before.endsWith("\n"))) {
+    const missing = at === 0 ? 0 : Math.max(0, 2 - (before.length - before.replace(/\n+$/, "").length));
+    return addAt(accepted, at, "\n".repeat(missing) + asMarkdown(change.text.replace(new RegExp(`^${BREAK}+`), ""), code), change.removed);
+  }
   if (!change.removed && (change.breaks || code || table)) {
     try {
       const { text } = serializeMarkdown(doc, baseline);
@@ -49,8 +60,7 @@ export function draftMarkdown(accepted: string, baseline: MarkdownBaseline, doc:
       // The typed characters below are written whatever the serializer refuses.
     }
   }
-  // Outside code, a new line in the page is a new paragraph.
-  return addAt(accepted, at, code ? change.text : change.text.replace(/\n/g, "\n\n"), change.removed);
+  return addAt(accepted, at, asMarkdown(change.text, code), change.removed);
 }
 
 /** The document position to show for Markdown offset `at`. The offset, not this, decides where text is written. */

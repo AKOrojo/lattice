@@ -38,7 +38,7 @@ import { insertFootnote } from "./slash-items";
 import { popupMotionClassName } from "../../../../components/ui/popup-motion";
 import { BlockTypeMenu, ToolbarButton, ToolbarDivider } from "./selection-toolbar-parts";
 import { TOOLBAR_BLOCK_TYPES, TOOLBAR_MARKS } from "./selection-toolbar-items";
-import { draftKey } from "../draft-lock";
+import { drafting } from "../draft-lock";
 
 type BlockCommand = { active: (editor: Editor) => boolean; apply: (editor: Editor) => void };
 
@@ -260,7 +260,7 @@ export function SelectionToolbar({ editor, host }: { editor: Editor; host: Chrom
       scope: scopeOf(current),
       block: TOOLBAR_BLOCK_TYPES.find((type) => BLOCK_COMMANDS[type.id].active(current))?.id ?? "text",
       link: current.isActive("link"),
-      drafting: Boolean(draftKey.getState(current.state)),
+      drafting: drafting(current.state),
     }),
   });
   // The toolbar floats in a layer of its own (outside the scrolling article so

@@ -124,6 +124,9 @@ impl EditorPanel {
             MarkdownEvent::Edit { base, source, join } => {
                 self.take_markdown_edit(document, base, source, *join, window, cx)
             }
+            MarkdownEvent::Edit {
+                base, source, join, ..
+            } => self.take_markdown_edit(document, base, source, *join, window, cx),
             MarkdownEvent::Undo | MarkdownEvent::Redo if self.drafting(cx) => {
                 self.show_refusal(Refused::Undo, cx)
             }

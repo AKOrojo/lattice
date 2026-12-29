@@ -25,6 +25,7 @@ import { Input } from "../../../../components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "../../../../components/ui/popover";
 import { Textarea } from "../../../../components/ui/textarea";
 import { deleteNode, setNodeAttrs, useCommitKeys } from "./view-chrome";
+import { drafting } from "../draft-lock";
 
 /** KaTeX macros for every formula in the editor (the project's `\newcommand`s). */
 export const MathMacrosContext = createContext<Record<string, string>>({});
@@ -70,7 +71,7 @@ function useFormulaDraft(props: NodeViewProps) {
       setDraft(null);
     }
   }
-  const open = props.selected && props.editor.isEditable && !dismissed;
+  const open = props.selected && props.editor.isEditable && !drafting(props.editor.state) && !dismissed;
   const commit = () => {
     if (draft != null && draft !== tex) setNodeAttrs(props.editor, props.getPos, props.node, { tex: draft });
     setDraft(null);
@@ -183,7 +184,7 @@ export function MathBlockView(props: NodeViewProps) {
           }}
         />
       </FormulaPopover>
-      {props.editor.isEditable && props.selected && !open && (
+      {props.editor.isEditable && !drafting(props.editor.state) && props.selected && !open && (
         <span className="lx-md-block-actions is-floating" contentEditable={false}>
           <IconButton size="compact" tooltip={false} label={t`Equation properties`} onClick={() => setEditing(true)}>
             <Settings2 aria-hidden="true" />
