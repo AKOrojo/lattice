@@ -89,7 +89,8 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     editor.view.dispatch(lockDraft(transaction, caret).scrollIntoView());
     // Only where the draft starts: a marker the writer types later is completed by their own typing.
     const lead = host.draft ? host.draft.lead : mine && !stripped ? here!.lead : undefined;
-    host.draft = { at, lead, ...(written ?? { doc: editor.state.doc, pos }) };
+    const guard = host.draft ? host.draft.guard : here?.guard;
+    host.draft = { at, lead, guard, ...(written ?? { doc: editor.state.doc, pos }) };
   }
 
   /** Publish drafted Markdown; the document is read again only where it would look different. */
@@ -140,7 +141,14 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
   function pending(editor: Editor, change: { breaks: boolean; text: string }) {
     const { pos } = draftKey.getState(editor.state)!;
     if (change.breaks && lineIsEmpty(editor.state.doc, pos)) return true;
-    return change.text.includes("\\\n") && editor.state.doc.resolve(pos).nodeBefore?.type.name === "hardBreak";
+    return change.text.includes("\\\n") && brokenFrom(editor.state.doc, pos) < pos;
+  }
+
+  /** Where the line breaks ending at `pos`, with any spaces after them, begin; `pos` without one. */
+  function brokenFrom(doc: PmNode, pos: number) {
+    const $pos = doc.resolve(pos);
+    const line = $pos.parent.textBetween(0, $pos.parentOffset, undefined, (leaf) => (leaf.type.name === "hardBreak" ? "\n" : "\uFFFC"));
+    return pos - (/\n[ \t\n]*$/.exec(line)?.[0].length ?? 0);
   }
 
   function reload(host: Host) {
@@ -159,9 +167,8 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     if (!paragraph || !editor || !draft) return;
     const change = draftChange(draft, editor.state.doc);
     const { pos } = draftKey.getState(editor.state)!;
-    if (!change?.text.endsWith("\\\n")) return;
-    let from = pos;
-    while (editor.state.doc.resolve(from).nodeBefore?.type.name === "hardBreak") from -= 1;
+    if (!/\\\n[ \t]*$/.test(change?.text ?? "")) return;
+    const from = brokenFrom(editor.state.doc, pos);
     if (from === pos) return;
     host.dirty = false;
     editor.view.dispatch(editor.state.tr.delete(from, pos).setMeta(CANONICAL, true));

@@ -56,7 +56,7 @@ const bare = (node: PmNode | null) => !node || (node.isText && !formats(node).le
  * the text before it lacks, with what has to precede the word there. `guess`
  * where no offset can be told; null without one.
  */
-export function wordsAt(doc: PmNode, map: SourceMap, head: number, guess: number | null): { at: number; lead: string } | null {
+export function wordsAt(doc: PmNode, map: SourceMap, head: number, guess: number | null): { at: number; lead: string; guard?: boolean } | null {
   const plain = guess == null ? null : { at: guess, lead: "" };
   const $head = doc.resolve(head);
   if (!$head.depth || !$head.parent.content.size) return plain;
@@ -92,7 +92,7 @@ export function wordsAt(doc: PmNode, map: SourceMap, head: number, guess: number
   };
   // At a line's end the point stays past its closing syntax, with a space where a letter would undo that.
   if (!nodeAfter && guess != null) {
-    for (const lead of ["", " "]) if (holds(guess, lead)) return { at: guess, lead };
+    for (const lead of ["", " "]) if (holds(guess, lead)) return { at: guess, lead, guard: lead !== "" };
   }
   // Only between the nearest characters the map places: an atom just inserted has no place of its own.
   const near = (step: 1 | -1) => {

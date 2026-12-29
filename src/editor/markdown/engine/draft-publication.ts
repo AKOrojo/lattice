@@ -16,7 +16,7 @@ import type { SourceMap } from "./source-map";
 
 /** The writing point as last published: in the Markdown, and in the document shown then. */
 /** `lead` is what the line at the point still lacks before its first words. */
-export type DraftPoint = { at: number; doc: PmNode; pos: number; lead?: string };
+export type DraftPoint = { at: number; doc: PmNode; pos: number; lead?: string; guard?: boolean };
 
 /** What was typed since `point`, or null for nothing. A long press also takes back one letter. */
 export function draftChange(point: DraftPoint, doc: PmNode): Insertion | null {
@@ -41,7 +41,7 @@ export function addAt(accepted: string, at: number, text: string, removed = ""):
 /** A change's text as Markdown: outside code, a new textblock is a new paragraph. */
 export const asMarkdown = (text: string, code = false) =>
   // A line break that ends its paragraph would read back as a stray backslash.
-  text.replace(new RegExp(`(\\\\\n)+(?=${BREAK})`, "g"), "").replaceAll(BREAK, code ? "\n" : "\n\n");
+  text.replace(new RegExp(`(\\\\\n[ \t]*)+(?=${BREAK})`, "g"), "").replaceAll(BREAK, code ? "\n" : "\n\n");
 
 /**
  * The page with each run of text typed between `from` and `to` stood in for, so
@@ -74,7 +74,9 @@ function inCell(text: string, before = "") {
 
 /** `text` as it goes into the Markdown at `point`: after what its line lacks, and within its cell. */
 export function atPoint(accepted: string, point: DraftPoint, text: string, cell: boolean): string {
-  const lead = point.lead && !(point.lead === " " && /^\s/.test(text)) ? point.lead : "";
+  // Punctuation other than emphasis markers leaves the formatting before the point as it is.
+  const needless = /^\s/.test(text) || (point.guard && /^(?![*_])[\p{P}\p{S}]/u.test(text));
+  const lead = point.lead && !(point.lead === " " && needless) ? point.lead : "";
   return lead + (cell ? inCell(text, accepted.slice(0, point.at)) : text);
 }
 
