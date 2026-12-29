@@ -73,7 +73,8 @@ export function wordsAt(doc: PmNode, map: SourceMap, head: number, guess: number
   // A block that leans on more of the file than its definitions reads differently alone.
   const alone = read(block);
   if (!alone || outline(alone) !== outline([doc.child(child)])) return plain;
-  const allowed = formats(nodeBefore);
+  // What typing here would take: at a block's start, the format of the word after.
+  const allowed = $head.marks().map((mark) => mark.type.name);
   const holds = (at: number, lead: string) => {
     const want = outline([new Transform(doc).insert(head, doc.type.schema.text(lead + PROBE)).doc.child(child)]);
     const nodes = read(block.slice(0, at - from) + lead + PROBE + block.slice(at - from));

@@ -418,6 +418,16 @@ describe("where a draft starts, and what it writes there", () => {
     expect(written).toBe("intro\\\nnew\n");
   });
 
+  it("starts after a Shift+Enter and a space", async () => {
+    const written = await drafted("intro\n", (editor) => {
+      editor.commands.setTextSelection(endOfFirst(editor));
+      editor.commands.setHardBreak();
+      editor.commands.insertContent(" ");
+      return editor.state.selection.from;
+    }, (page) => page.step(type("new")));
+    expect(written).toBe("intro\\\n new\n");
+  });
+
   it.each(["see", "word ".repeat(120) + "see"])("starts after a citation just inserted after %#", async (line) => {
     const written = await drafted(`${line}\n`, (editor) => {
       editor.commands.setTextSelection(endOfFirst(editor));
@@ -511,7 +521,7 @@ describe("starting a draft at any caret position", () => {
       await page.settle();
       const before = shown(page.editor.state.doc, position);
       const $pos = page.editor.state.doc.resolve(position);
-      const formats = ($pos.nodeBefore?.marks ?? []).map((mark) => mark.type.name);
+      const formats = $pos.marks().map((mark) => mark.type.name);
       act(() => { page.editor.commands.setTextSelection(position); });
       await page.lock();
       act(() => {

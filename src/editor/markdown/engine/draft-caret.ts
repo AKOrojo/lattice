@@ -96,7 +96,8 @@ function beforeSpace(doc: PmNode, map: SourceMap, end: number): Place | null {
   if (!spaces) return null;
   const trimmed = new Transform(doc).delete(end - spaces.length, end).doc;
   const place = caretPlace(trimmed, new SourceMap(trimmed, adoptNodes(map.baseline, trimmed), map.text), end - spaces.length);
-  if (!place) return null;
+  // Past a break the file lacks, the spaces are typed along with it.
+  if (!place || place.cut) return place;
   return source(map).startsWith(spaces, place.at) ? { at: place.at + spaces.length, lead: "" } : { at: place.at, lead: spaces };
 }
 

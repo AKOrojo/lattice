@@ -14,7 +14,7 @@ import { INLINE_HTML_TAGS } from "./inline-syntax";
 import { parseRow } from "./media-row";
 import { citationKey, displayMathTex, SINGLE_LINE_DISPLAY } from "./markdown-to-document";
 import { writeOpenTag, type ComponentProp } from "./mdx-components";
-import { lostBreak, semanticKey } from "./semantic-key";
+import { lostAtLineEnd, semanticKey } from "./semantic-key";
 import { inferPaperSpans, sameSpans, writeLayoutMarker, type Span } from "./table-spans";
 
 /** A minimal mdast node shape; see the note on `Positioned` in markdown-to-document. */
@@ -231,8 +231,8 @@ function phrasing(parent: PmNode): MdNode[] {
   let end = parent.content.size;
   while (end) {
     const last = parent.childBefore(end).node!;
-    if (!lostBreak(last.type.name, last.attrs.markup)) break;
-    end -= 1;
+    if (!lostAtLineEnd(last.type.name, last.attrs.markup, last.text, last.marks.map((mark) => mark.type.name))) break;
+    end -= last.nodeSize;
   }
   return nest(collapseSourceRuns(trimLineEnd(leaves(parent.cut(0, end)))), []);
 }
