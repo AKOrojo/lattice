@@ -65,7 +65,7 @@ export function CodeBlockView(props: NodeViewProps) {
     >
       <div className="lx-md-code-header" contentEditable={false}>
         {editable
-          ? <LanguagePicker language={language} onPick={(value) => setNodeAttrs(editor, getPos, node, { language: value })} />
+          ? <span className="lx-md-code-pick"><LanguagePicker language={language} onPick={(value) => setNodeAttrs(editor, getPos, node, { language: value })} /></span>
           : <span className="lx-md-code-language">{codeLanguageLabel(language, t`Plain text`)}</span>}
         {title && !preview && <span className="lx-md-code-title">{title}</span>}
         <span className="lx-md-code-actions">
@@ -91,11 +91,13 @@ export function CodeBlockView(props: NodeViewProps) {
           >
             {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
           </IconButton>
-          {editable && <CodeSettings title={title} onCommit={(next) => setMeta(withMetaTitle(meta, next))} />}
           {editable && (
-            <IconButton size="compact" tooltip={false} label={t`Delete code block`} onClick={() => deleteNode(editor, getPos, node)}>
-              <Trash2 aria-hidden="true" />
-            </IconButton>
+            <span className="lx-md-code-edit">
+              <CodeSettings title={title} onCommit={(next) => setMeta(withMetaTitle(meta, next))} />
+              <IconButton size="compact" tooltip={false} label={t`Delete code block`} onClick={() => deleteNode(editor, getPos, node)}>
+                <Trash2 aria-hidden="true" />
+              </IconButton>
+            </span>
           )}
         </span>
       </div>

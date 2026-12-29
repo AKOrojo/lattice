@@ -14,6 +14,7 @@ import type { Node as PmNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Transform } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
+import { isAccent } from "../../draft-accent";
 import { CANONICAL } from "./canonical-meta";
 import "./draft-lock.css";
 
@@ -47,13 +48,13 @@ export function lineBefore(doc: PmNode, pos: number): number | null {
   return Selection.findFrom(doc.resolve($pos.before()), -1, true)?.from ?? null;
 }
 
-/** `doc` without the empty textblock at `pos` and whatever held only it, or null where there is none. */
-export function withoutEmptyLine(doc: PmNode, pos: number): PmNode | null {
+/** `doc` without the empty textblock at `pos` and whatever held only it, and where that stood; null where there is none. */
+export function withoutEmptyLine(doc: PmNode, pos: number): { doc: PmNode; at: number } | null {
   const $pos = doc.resolve(pos);
   if (!$pos.depth || !$pos.parent.isTextblock || $pos.parent.content.size) return null;
   let depth = $pos.depth;
   while (depth > 1 && $pos.node(depth - 1).childCount === 1) depth -= 1;
-  return new Transform(doc).delete($pos.before(depth), $pos.after(depth)).doc;
+  return { doc: new Transform(doc).delete($pos.before(depth), $pos.after(depth)).doc, at: $pos.before(depth) };
 }
 
 /** Only an empty line went elsewhere, as Enter on an empty item takes it out of its list. */
@@ -61,9 +62,19 @@ function movesEmptyLine(before: PmNode, from: number, after: PmNode, to: number)
   const left = withoutEmptyLine(before, from);
   const right = left && withoutEmptyLine(after, to);
   if (!left || !right) return false;
-  const next = tokens(right);
-  const old = tokens(left);
+  const next = tokens(right.doc);
+  const old = tokens(left.doc);
   return old.length === next.length && old.every((token, index) => token.key === next[index]!.key);
+}
+
+/** A new line outside the code holding `pos` would be past its closing fence, not at the writing point. */
+function leavesCode(before: PmNode, pos: number, after: PmNode, to: number): boolean {
+  return Boolean(before.resolve(pos).parent.type.spec.code) && !after.resolve(to).parent.type.spec.code;
+}
+
+/** A table row and a heading are one line of Markdown each. */
+function oneLine(doc: PmNode, pos: number): boolean {
+  return inTable(doc, pos) || doc.resolve(pos).parent.type.name === "heading";
 }
 
 export function inTable(doc: PmNode, pos: number): boolean {
@@ -91,6 +102,9 @@ function marksKey(node: PmNode): string {
     .join();
 }
 
+/** `markup` and `blankBefore` only remember authored bytes, as `latticeSource` does. */
+const attrsKey = (node: PmNode) => JSON.stringify(node.attrs, (name, value: unknown) => (name === "markup" || name === "blankBefore" ? undefined : value));
+
 /** The tokens of the top-level children `first`..`last` of `doc`. */
 function tokens(doc: PmNode, first = 0, last = doc.childCount): Token[] {
   const out: Token[] = [];
@@ -105,11 +119,11 @@ function tokens(doc: PmNode, first = 0, last = doc.childCount): Token[] {
       return;
     }
     if (node.isLeaf) {
-      out.push({ key: `@${path}${node.type.name}${JSON.stringify(node.attrs)}${marksKey(node)}`, pos, text: node.type.name === "hardBreak" ? "\\\n" : "", block: node });
+      out.push({ key: `@${path}${node.type.name}${attrsKey(node)}${marksKey(node)}`, pos, text: node.type.name === "hardBreak" ? "\\\n" : "", block: node });
       return;
     }
     // With its attributes: a ticked box or a changed heading level is a change too.
-    const own = `${path}${node.type.name}${JSON.stringify(node.attrs)}/`;
+    const own = `${path}${node.type.name}${attrsKey(node)}/`;
     if (node.isTextblock) out.push({ key: `¶${own}`, pos, text: BREAK, block: node });
     let at = pos + 1;
     node.forEach((child) => {
@@ -210,7 +224,12 @@ export type DraftLockOptions = {
   paste: (editor: Editor, text: string) => void;
   /** Write what is typed before Enter moves on from it; `paragraph` for a plain Enter. */
   enter: (editor: Editor, paragraph: boolean) => void;
+  /** The line at the writing point is not in the file yet, so it may still move. */
+  unwritten: (editor: Editor, doc: PmNode) => boolean;
 };
+
+/** Marks the text input that replaces what is still open to replacement (`Lock.from`). */
+const REPLACES = "latticeDraftReplaces";
 
 /** Turn the lock on at document position `pos`, or off with null. */
 export function lockDraft(transaction: Transaction, pos: number | null): Transaction {
@@ -232,7 +251,8 @@ function isAccentSwap(view: EditorView, event: InputEvent, lock: Lock): boolean 
   if (!range) return false;
   const from = view.posAtDOM(range.startContainer, range.startOffset);
   const to = view.posAtDOM(range.endContainer, range.endOffset);
-  return to === lock.pos && from === lock.pos - 1 && /^\p{L}$/u.test(view.state.doc.textBetween(from, to));
+  const text = event.dataTransfer?.getData("text/plain") || event.data || "";
+  return to === lock.pos && from === lock.pos - 1 && isAccent(view.state.doc.textBetween(from, to), text);
 }
 
 export function draftLockExtension(options: DraftLockOptions) {
@@ -267,21 +287,26 @@ export function draftLockExtension(options: DraftLockOptions) {
           const lock = draftKey.getState(state);
           if (!lock || !transaction.docChanged || transaction.getMeta(CANONICAL)) return true;
           // Once chosen, a composed word is written: only the input method itself may still change it.
-          const from = transaction.getMeta("composition") !== undefined ? lock.from : lock.pos;
+          const from = transaction.getMeta("composition") !== undefined || transaction.getMeta(REPLACES) ? lock.from : lock.pos;
           const added = insertionAt(state.doc, transaction.doc, from, lock.pos);
-          // A table row is one line of Markdown: it takes no line break, and a new row
-          // would land after the rest of this one, not at the writing point.
-          if (added) return !(added.breaks && rows(state.doc) !== rows(transaction.doc)) && !(added.text.includes("\\\n") && inTable(state.doc, lock.pos));
-          if (movesEmptyLine(state.doc, lock.pos, transaction.doc, transaction.selection.from)) return true;
+          // A new table row would land after the rest of this one, not at the writing point.
+          if (added && !(added.breaks && leavesCode(state.doc, lock.pos, transaction.doc, transaction.selection.from))) {
+            return !(added.breaks && rows(state.doc) !== rows(transaction.doc)) && !(added.text.includes("\\\n") && oneLine(state.doc, lock.pos));
+          }
+          // A line the file already holds stays where it is.
+          if (options.unwritten(editor, state.doc) && movesEmptyLine(state.doc, lock.pos, transaction.doc, transaction.selection.from)) return true;
           refused("delete");
           return false;
         },
         props: {
           attributes: (state): Record<string, string> => (drafting(state) ? { "data-drafting": "" } : {}),
-          handleTextInput(view, _from, _to, text) {
+          handleTextInput(view, from, to, text) {
             const lock = draftKey.getState(view.state);
             if (!lock || view.composing) return false;
-            view.dispatch(view.state.tr.insertText(text, lock.pos, lock.pos).scrollIntoView());
+            // A held key's accent, or a composition's last word read after its end.
+            const replaces = view.state.selection.empty && lock.from <= from && from < to && to === lock.pos;
+            const transaction = view.state.tr.insertText(text, replaces ? from : lock.pos, lock.pos);
+            view.dispatch(transaction.setMeta(REPLACES, replaces).scrollIntoView());
             return true;
           },
           handleKeyDown(view, event) {

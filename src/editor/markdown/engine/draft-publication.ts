@@ -8,6 +8,7 @@
  */
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Selection } from "@tiptap/pm/state";
+import { Transform } from "@tiptap/pm/transform";
 import { BREAK, insertionAt, type Insertion } from "./draft-lock";
 import { serializeMarkdown, type MarkdownBaseline } from "./markdown-document";
 import type { SourceMap } from "./source-map";
@@ -40,8 +41,35 @@ export const asMarkdown = (text: string, code = false) =>
   // A line break that ends its paragraph would read back as a stray backslash.
   text.replace(new RegExp(`(\\\\\n)+(?=${BREAK})`, "g"), "").replaceAll(BREAK, code ? "\n" : "\n\n");
 
+/**
+ * The page with each run of text typed between `from` and `to` stood in for, so
+ * the serializer supplies the structure around it (blank lines, list and quote
+ * prefixes) and none of its escapes: what is typed is Markdown source.
+ */
+function standIn(doc: PmNode, from: number, to: number) {
+  const spans: { from: number; to: number; text: string }[] = [];
+  doc.nodesBetween(from, to, (node, pos, parent) => {
+    if (!node.isText || parent?.type.spec.code) return;
+    const span = { from: Math.max(from, pos), to: Math.min(to, pos + node.nodeSize), text: "" };
+    if (span.from >= span.to) return;
+    span.text = node.text!.slice(span.from - pos, span.to - pos);
+    const last = spans.at(-1);
+    if (last?.to !== span.from) spans.push(span);
+    else Object.assign(last, { to: span.to, text: last.text + span.text });
+  });
+  const transform = new Transform(doc);
+  for (let index = spans.length - 1; index >= 0; index -= 1) {
+    transform.replaceWith(spans[index]!.from, spans[index]!.to, doc.type.schema.text(`\uE000${index}\uE001`));
+  }
+  return { doc: transform.doc, texts: spans.map((span) => span.text) };
+}
+
+/** A pipe ends a table cell unless it is already escaped. */
+const inCell = (text: string) => text.replace(/(\\*)\|/g, (pipe, slashes: string) => (slashes.length % 2 ? pipe : `${slashes}\\|`));
+
 /** The Markdown with `change` in it, and the writing point after it. */
-export function draftMarkdown(accepted: string, baseline: MarkdownBaseline, doc: PmNode, pos: number, at: number, change: Insertion) {
+export function draftMarkdown(accepted: string, baseline: MarkdownBaseline, doc: PmNode, pos: number, point: DraftPoint, change: Insertion) {
+  const { at } = point;
   const $pos = doc.resolve(Math.min(pos, doc.content.size));
   let code = false;
   let table = false;
@@ -55,9 +83,14 @@ export function draftMarkdown(accepted: string, baseline: MarkdownBaseline, doc:
     const missing = at === 0 ? 0 : Math.max(0, 2 - (before.length - before.replace(/\n+$/, "").length));
     return addAt(accepted, at, "\n".repeat(missing) + asMarkdown(change.text.replace(new RegExp(`^${BREAK}+`), ""), code), change.removed);
   }
-  if (!change.removed && (change.breaks || code || table)) {
+  // A line break too: inside a list or quote its next line takes their prefix.
+  if (!change.removed && (change.breaks || change.text.includes("\\\n") || code || table)) {
     try {
-      const { text } = serializeMarkdown(doc, baseline);
+      const stood = standIn(doc, point.pos, pos);
+      const text = serializeMarkdown(stood.doc, baseline).text.replace(/\uE000(\d+)\uE001/g, (_, index: string) => {
+        const typed = stood.texts[Number(index)]!;
+        return table ? inCell(typed) : typed;
+      });
       if (text !== accepted && isPureInsertion(accepted, text, at)) return { next: text, at: at + text.length - accepted.length, replaced: "" };
     } catch {
       // The typed characters below are written whatever the serializer refuses.

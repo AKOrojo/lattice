@@ -340,6 +340,14 @@ impl EditorPanel {
         }
     }
 
+    /// The words the draft that just ended counted, while its card is up.
+    pub(crate) fn drafted_words(&self) -> Option<usize> {
+        match self.draft_session.state {
+            State::Ended { words, .. } => Some(words),
+            _ => None,
+        }
+    }
+
     /// End the draft, unlock the file and give back what was written.
     pub(crate) fn finish_draft(
         &mut self,
@@ -351,7 +359,12 @@ impl EditorPanel {
 
     /// End the draft, after a Markdown page has written what it still holds:
     /// those words count too.
-    fn request_end(&mut self, timed_out: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn request_end(
+        &mut self,
+        timed_out: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let page = self
             .markdown_document()
             .filter(|_| self.has_markdown_page())

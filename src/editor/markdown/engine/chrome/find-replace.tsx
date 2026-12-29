@@ -372,7 +372,7 @@ export function FindBar({ editor, host }: { editor: Editor; host: ChromeHost }) 
                 close();
               } else if (event.key === "Enter") {
                 event.preventDefault();
-                replaceCurrent();
+                if (!drafting(editor.state)) replaceCurrent();
               }
             }}
           />
