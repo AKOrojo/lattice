@@ -163,7 +163,7 @@ export function caretPlace(doc: PmNode, map: SourceMap, head: number): Place | n
   return wordsAt(doc, map, pos, guess);
 }
 
-export function caretOffset(doc: PmNode, map: SourceMap, head: number): number | null {
+function caretOffset(doc: PmNode, map: SourceMap, head: number): number | null {
   return caretPlace(doc, map, head)?.at ?? null;
 }
 

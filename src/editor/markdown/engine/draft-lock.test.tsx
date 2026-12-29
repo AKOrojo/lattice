@@ -525,7 +525,7 @@ describe("starting a draft at any caret position", () => {
       act(() => { page.editor.commands.setTextSelection(position); });
       await page.lock();
       act(() => {
-        if (newLine) page.step(enter);
+        if (newLine) page.step({ kind: "enter", shift: false });
         page.step({ kind: "type", text: "zq" });
       });
       await page.settle();
