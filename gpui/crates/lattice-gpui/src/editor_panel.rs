@@ -58,6 +58,7 @@ mod conflict_choices;
 pub(crate) mod definition;
 mod definition_link;
 mod disk_sync;
+pub(crate) mod draft_session;
 pub mod drops;
 mod editor_events;
 mod events;
@@ -253,6 +254,7 @@ pub struct EditorPanel {
     /// Which side of a Markdown file's Split moved last, and when: `true` for
     /// the source (`markdown_view.rs`).
     markdown_led: Option<(bool, std::time::Instant)>,
+    draft_session: draft_session::Session,
     scroll: scroll_sync::EditorSync,
     status: SaveStatus,
     /// When this editor last wrote its file, for the save slot's age;
@@ -523,6 +525,7 @@ impl EditorPanel {
             structured: None,
             page_flushed: None,
             markdown_led: None,
+            draft_session: Default::default(),
             scroll: scroll_sync::EditorSync::new(cx),
             status: SaveStatus::Saved,
             saved_at: None,
@@ -739,7 +742,7 @@ impl Render for EditorPanel {
         let root = Self::note_card_copy(Self::citation_card_actions(root, cx), cx);
         let root = Self::vim_ex_actions(Self::format_actions(root, cx), cx);
         let root = Self::symbol_palette_actions(root, cx);
-        Self::panel_actions(root, cx)
+        Self::panel_actions(Self::draft_actions(root, cx), cx)
             .on_action(cx.listener(Self::deploy_search))
             // An accept is an undo step of the editor's (`review_marks.rs`).
             .capture_action(cx.listener(|this, _: &editor::actions::Undo, window, cx| {
@@ -773,6 +776,7 @@ impl Render for EditorPanel {
             .child(div().flex_1().min_h_0().child(body))
             .child(crate::paint_probe::probe())
             .child(self.drop_marks(cx))
+            .children(self.draft_card(cx))
             .map(|root| self.wire_drops(root, cx))
             .into_any_element()
     }

@@ -5,6 +5,7 @@
 //! papers under way and adds none of the rest, and a failed one can be
 //! tried again. A batch whose project closed is dropped.
 
+use crate::editor_panel::draft_session::{of_kind, waits_for_draft};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
@@ -300,7 +301,25 @@ fn import_one(
     Ok((imported, outcome.note))
 }
 
+fn brings_annotations(request: &BatchRequest) -> bool {
+    request
+        .zotero
+        .as_ref()
+        .is_some_and(|zotero| zotero.annotations.is_some())
+}
+
+/// Whether a batch in the project at `root` writes `file`: the bibliography,
+/// and the notes its Zotero annotations go into.
+fn batch_writes(file: &std::path::Path, root: &std::path::Path, annotated: bool) -> bool {
+    of_kind(file, root, &["bib"]) || (annotated && of_kind(file, &root.join("notes"), &["md"]))
+}
+
 impl PapersPanel {
+    /// Whether an import under way holds off another batch.
+    pub(crate) fn batch_busy(&self) -> bool {
+        self.batch.running || self.importing.is_some()
+    }
+
     /// Import `requests`, a few at a time, each committing as it resolves;
     /// nothing starts while an import (the box's or another batch) holds the
     /// pipeline. False when it did not start.
@@ -309,12 +328,16 @@ impl PapersPanel {
         requests: Vec<BatchRequest>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.batch.running || self.importing.is_some() || requests.is_empty() {
+        if self.batch_busy() || requests.is_empty() {
             return false;
         }
         let Some(root) = self.root.clone() else {
             return false;
         };
+        let annotated = requests.iter().any(brings_annotations);
+        if waits_for_draft(|file| batch_writes(file, &root, annotated), cx) {
+            return false;
+        }
         // One read of Zotero's annotations for the whole batch, made when the
         // first paper with some needs it; every item comes from one library.
         let wanted: Vec<String> = requests
@@ -497,6 +520,12 @@ impl PapersPanel {
     /// (`retryAddItem`).
     pub(crate) fn retry_batch_item(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.batch.run.is_none() || self.batch.pending.iter().any(|waiting| waiting == id) {
+            return;
+        }
+        let annotated = self.batch.requests.get(id).is_some_and(brings_annotations);
+        if let Some(root) = self.root.clone()
+            && waits_for_draft(|file| batch_writes(file, &root, annotated), cx)
+        {
             return;
         }
         let Some(item) = self

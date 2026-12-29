@@ -23,6 +23,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
+    path::PathBuf,
     rc::Rc,
     time::Instant,
 };
@@ -56,6 +57,7 @@ use crate::{
     blocks::{BlockSide, BlockWidget},
     completion::{CompletionSource, Offered, Provider, Sources},
     decorations::{self, Highlight, Mark},
+    draft::DraftGate,
     folds::{FoldRange, FoldSource},
     gutter::GutterMark,
     hover::HoverProvider,
@@ -137,6 +139,7 @@ pub struct LatticeEditor {
     end_clearance: Pixels,
     /// The editor element's bounds as last laid out.
     editor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    draft: Option<Entity<DraftGate>>,
     /// What this editor's citation cards read beyond the bibliography,
     /// filled by the host (`latex::citation_library`).
     citations: crate::latex::citation_library::CitationSlot,
@@ -225,6 +228,7 @@ impl LatticeEditor {
             pressable_numbers: false,
             end_clearance: px(0.),
             editor_bounds: Rc::default(),
+            draft: None,
             _subscriptions: subscriptions,
         }
     }
@@ -236,6 +240,31 @@ impl LatticeEditor {
 
     pub fn buffer(&self) -> &Entity<Buffer> {
         &self.buffer
+    }
+
+    /// The timed draft in progress, whose gate takes the typing.
+    pub fn draft(&self) -> Option<&Entity<DraftGate>> {
+        self.draft.as_ref()
+    }
+
+    /// Lock the editor and write forward from the caret until
+    /// [`Self::finish_draft`].
+    pub fn start_draft(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.draft.is_none() {
+            let (editor, buffer) = (self.editor.clone(), self.buffer.clone());
+            self.draft = Some(cx.new(|cx| DraftGate::new(editor, buffer, file, window, cx)));
+            cx.notify();
+        }
+    }
+
+    /// Unlock the editor, returning what the writer wrote.
+    pub fn finish_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
+        let gate = self.draft.take()?;
+        cx.notify();
+        Some(gate.update(cx, |gate, cx| {
+            gate.finish(window, cx);
+            gate.written().to_owned()
+        }))
     }
 
     /// Where this editor's citation cards find the paper library.
@@ -670,6 +699,8 @@ impl Render for LatticeEditor {
         let gutter = cx.entity();
         let gutter_paint = cx.entity();
         let editor_bounds = self.editor_bounds.clone();
+        let gate = self.draft.clone();
+        let focus = self.editor.focus_handle(cx);
         let lattice = cx.lattice();
         let ground = lattice_ui::editor_theme::ground(lattice.code_theme, &lattice.palette);
         div()
@@ -736,7 +767,13 @@ impl Render for LatticeEditor {
                     .child(
                         canvas(
                             move |bounds, _, _| editor_bounds.set(Some(bounds)),
-                            |_, _, _, _| {},
+                            // Painted after the editor, so this handler is the
+                            // one the frame keeps.
+                            move |bounds, _, window, cx| {
+                                if let Some(gate) = gate {
+                                    crate::draft::paint(gate, &focus, bounds, window, cx);
+                                }
+                            },
                         )
                         .absolute()
                         .top_0()
