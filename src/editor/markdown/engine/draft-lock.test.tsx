@@ -328,4 +328,69 @@ describe("where a draft starts, and what it writes there", () => {
     const written = await drafted("- one\n- \n", (editor) => editor.state.doc.content.size - 3, (page) => { page.step(enter); page.step(type("two")); });
     expect(written).toBe("- one\n- two\n");
   });
+
+  // Where a draft starts on a line the reader just opened (LATT-997 spec 2), with and without text below.
+  const newLine = (mark: string) => (editor: Editor) => {
+    let end = 0;
+    editor.state.doc.descendants((node, pos) => { if (node.isText && node.text === mark) end = pos + node.nodeSize; });
+    editor.commands.setTextSelection(end);
+    if (!editor.commands.splitListItem("listItem")) editor.commands.splitBlock();
+    return editor.state.selection.from;
+  };
+
+  it.each([
+    ["- one", "- one\n- new"],
+    ["1. one", "1. one\n2. new"],
+  ])("writes in the new empty item under %s", async (block, expected) => {
+    for (const rest of ["", "\n\nafter"]) {
+      cleanup();
+      expect(await drafted(`${block}${rest}\n`, newLine("one"), (page) => page.step(type("new")))).toBe(`${expected}${rest}\n`);
+    }
+  });
+
+  it.each(["> one", "> [!NOTE]\n> one"])("writes on the line opened under %s, not after its words", async (block) => {
+    const written = await drafted(`${block}\n\nafter\n`, newLine("one"), (page) => page.step(type("new")));
+    expect(written).toBe(`${block}\n>\n> new\n\nafter\n`);
+  });
+
+  const emptyBlock = (name: string) => (editor: Editor) => {
+    let inside = 0;
+    editor.state.doc.descendants((node, pos) => { if (!inside && node.type.name === name && !node.content.size) inside = pos + 1; });
+    return inside;
+  };
+
+  it.each([
+    ["heading", "intro\n\n## \n\nafter\n", "intro\n\n## new\n\nafter\n"],
+    ["heading", "#\n\nafter\n", "# new\n\nafter\n"],
+    ["codeBlock", "intro\n\n```py\n```\n", "intro\n\n```py\nnew\n```\n"],
+    ["tableCell", "| a | b |\n| --- | --- |\n| c |  |\n", "| a | b |\n| --- | --- |\n| c | new |\n"],
+  ])("writes inside an empty %s", async (name, document, expected) => {
+    expect(await drafted(document, emptyBlock(name), (page) => page.step(type("new")))).toBe(expected);
+  });
+
+  it.each(["## ", "- ", "---"])("keeps writing at %s once it is published, with text below", async (mark) => {
+    const page = run(null, "intro\n\nafter\n");
+    await page.settle();
+    act(() => { page.editor.commands.setTextSelection(endOfFirst(page.editor)); });
+    await page.lock();
+    act(() => { page.step(enter); page.step(type(mark)); });
+    await page.settle();
+    // On the line just made, not at the page's end.
+    expect(page.editor.state.selection.from).toBeLessThan(page.editor.state.doc.content.size - "after".length - 1);
+    act(() => page.step(type("new")));
+    await page.settle();
+    await page.settle();
+    expect(page.violations).toEqual([]);
+    expect(page.file.text).toBe(mark === "---" ? "intro\n\n---\n\nnew\n\nafter\n" : `intro\n\n${mark}new\n\nafter\n`);
+  });
+
+  it("escapes a pipe typed in an aligned table's cell", async () => {
+    const table = "| a    | b |\n| :--- | - |\n| c    | d |";
+    const written = await drafted(`${table}\n`, (editor) => {
+      let end = 0;
+      editor.state.doc.descendants((node, pos) => { if (node.isText && node.text === "c") end = pos + 1; });
+      return end;
+    }, (page) => page.step(type("|")));
+    expect(written).toBe(`${table.replace("| c ", "| c\\| ")}\n`);
+  });
 });

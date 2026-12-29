@@ -6,7 +6,9 @@
  * would otherwise write inside the formatting, table or code block above.
  */
 import type { Node as PmNode } from "@tiptap/pm/model";
-import { lineBefore, lineIsEmpty } from "./draft-lock";
+import { Transform } from "@tiptap/pm/transform";
+import { inTable, lineBefore, lineIsEmpty } from "./draft-lock";
+import { serializeMarkdown } from "./markdown-document";
 import type { SourceMap } from "./source-map";
 
 /** Closing syntax that may follow a line's last character. */
@@ -35,29 +37,53 @@ function offsetAt(map: SourceMap, pos: number): number | null {
   return start + at[1];
 }
 
-/** A line in a list or quote with nothing on it: its marker, to its end. */
-const BARE = /\n[ \t>]*(?:(?:[-*+]|\d+[.)])(?:[ \t]+\[[ xX]\])?|>)[ \t]*(?=\r?\n|$)/;
-
-/** The empty line at `head` is one the file already holds: its whole block is still as written. */
-export function heldEmptyLine(doc: PmNode, map: SourceMap, head: number): boolean {
+/**
+ * Where words typed on the empty textblock at `head` go, as the serializer
+ * would write them: an offset of the file, and what has to precede them there
+ * (the space after a bare marker). Null where the file holds no such line, so
+ * it is written like any new one.
+ */
+export function emptyLine(doc: PmNode, map: SourceMap, head: number): { at: number; lead: string } | null {
   const $head = doc.resolve(head);
-  return $head.depth > 1 && !$head.parent.content.size && map.blockRange($head.index(0)) != null;
+  if (!$head.parent.isTextblock || $head.parent.content.size) return null;
+  // A blank line of the source is not a node: an empty paragraph at the top level is the page's own.
+  if ($head.depth === 1 && $head.parent.type.name === "paragraph") return null;
+  let written: string;
+  try {
+    written = serializeMarkdown(new Transform(doc).insert(head, doc.type.schema.text("\uE000")).doc, map.baseline).text.replace(/^\uFEFF/, "");
+  } catch {
+    return null;
+  }
+  const held = source(map);
+  const mark = written.indexOf("\uE000");
+  const at = held.length - (written.length - mark - 1);
+  if (mark < 0 || at < 0 || at > mark || !held.endsWith(written.slice(mark + 1)) || !written.startsWith(held.slice(0, at))) return null;
+  const lead = written.slice(at, mark).replace(/\r\n/g, "\n");
+  // A new line in `lead` is a line the file lacks, except inside a code block's own fences.
+  return lead.includes("\n") && !$head.parent.type.spec.code ? null : { at, lead };
+}
+
+/** The position after the top-level child `child`. */
+export function afterChild(doc: PmNode, child: number): number {
+  let after = 0;
+  for (let index = 0; index <= child; index += 1) after += doc.child(index).nodeSize;
+  return after;
 }
 
 export function caretOffset(doc: PmNode, map: SourceMap, head: number): number | null {
+  const empty = emptyLine(doc, map, head);
+  if (empty) return empty.at;
   let pos = head;
   if (lineIsEmpty(doc, head)) {
     const $head = doc.resolve(head);
     const above = $head.depth === 1 && !$head.parent.content.size ? blockAbove(doc, map, (child) => child < $head.index(0)) : null;
     if (above) return above.end;
-    // Inside a list or quote, or after a hard break: the end of the line above stands for it.
+    // An empty cell of a padded table has its own place; the line above it is another cell.
+    const cell = inTable(doc, head) ? offsetAt(map, head) : null;
+    if (cell != null) return cell;
+    // A new line inside a list or quote, or after a hard break: the end of the line above stands for it.
     const before = lineBefore(doc, head);
     if (before == null) return offsetAt(map, head);
-    if (heldEmptyLine(doc, map, head)) {
-      const from = offsetAt(map, before);
-      const bare = from == null ? null : BARE.exec(source(map).slice(from));
-      if (bare) return from! + bare.index + bare[0].length;
-    }
     pos = before;
   }
   const offset = offsetAt(map, pos);

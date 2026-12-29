@@ -8,9 +8,9 @@ import type { Node as PmNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import type { VisualMarkdownEditorProps } from "../visual-editor-props";
 import { CANONICAL } from "./canonical-meta";
-import { blockAbove, caretOffset, heldEmptyLine } from "./draft-caret";
+import { afterChild, blockAbove, caretOffset, emptyLine } from "./draft-caret";
 import { draftKey, inTable, lineBefore, lineIsEmpty, lockDraft, showsSame, withoutEmptyLine } from "./draft-lock";
-import { addAt, asMarkdown, draftChange, draftMarkdown, draftPosition, type DraftPoint, type DraftWrite } from "./draft-publication";
+import { addAt, asMarkdown, atPoint, draftChange, draftMarkdown, draftPosition, type DraftPoint, type DraftWrite } from "./draft-publication";
 import { adoptNodes, openMarkdown, type MarkdownBaseline } from "./markdown-document";
 import { openOptions } from "./open-options";
 import type { SourceMap } from "./source-map";
@@ -49,7 +49,9 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     // What the file holds, and where in it the writing point is, when the caret's line is not in it.
     let written: { doc: PmNode; pos: number } | null = null;
     const onEmpty = empty && lineIsEmpty(state.doc, from);
-    const held = onEmpty && map != null && heldEmptyLine(state.doc, map, from) && caretOffset(state.doc, map, from) === at;
+    const line = empty && map ? emptyLine(state.doc, map, from) : null;
+    // The file holds the caret's empty line: a list item, quote line, heading, cell or code block.
+    const held = line?.at === at || (onEmpty && map != null && inTable(state.doc, from) && caretOffset(state.doc, map, from) === at);
     const stripped = onEmpty && !held && (lineBefore(state.doc, from) === pos || (map && caretOffset(state.doc, map, from) === at))
       ? withoutEmptyLine(state.doc, from) : null;
     if (held) {
@@ -59,12 +61,13 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
       // The writer stands on a new line under the point: what is typed goes there.
       caret = from;
       written = { doc: stripped.doc, pos: stripped.at };
-    } else if (map && /\n\r?$/.test(host.accepted.slice(0, at)) && /^(\r?\n|$)/.test(host.accepted.slice(at))) {
-      // Started on a blank line of the source, which the page does not draw: show it.
+    } else if (map) {
+      // Started on a blank line of the source, which the page does not draw, or
+      // after a rule or formula, which takes no words: show a line under it.
       const above = blockAbove(state.doc, map, (_, end) => end <= at);
-      if (above && !host.accepted.slice(above.end, at).trim()) {
-        let after = 0;
-        for (let child = 0; child <= above.child; child += 1) after += state.doc.child(child).nodeSize;
+      const blank = /\n\r?$/.test(host.accepted.slice(0, at)) && /^(\r?\n|$)/.test(host.accepted.slice(at));
+      if (above && !host.accepted.slice(above.end, at).trim() && (blank || (above.end === at && state.doc.child(above.child).isAtom))) {
+        const after = afterChild(state.doc, above.child);
         transaction.insert(after, state.schema.nodes.paragraph!.create());
         caret = after + 1;
         written = { doc: state.doc, pos: after };
@@ -72,7 +75,9 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     }
     transaction.setSelection(TextSelection.create(transaction.doc, caret));
     editor.view.dispatch(lockDraft(transaction, caret).scrollIntoView());
-    host.draft = { at, ...(written ?? { doc: editor.state.doc, pos }) };
+    // Only where the draft starts: a marker the writer types later is completed by their own typing.
+    const lead = host.draft ? host.draft.lead : held ? line?.lead : undefined;
+    host.draft = { at, lead, ...(written ?? { doc: editor.state.doc, pos }) };
   }
 
   /** Publish drafted Markdown; the document is read again only where it would look different. */
@@ -80,6 +85,8 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     const { editor } = host;
     // A refusal brings the host's text back, and the page takes that.
     if (!editor || !host.draft || !host.publish(next, host.accepted, { at: host.draft.at, replaced })) return false;
+    // The line has its words now.
+    host.draft = { ...host.draft, lead: undefined };
     const opened = openMarkdown(next, editor.schema, openOptions(host.props));
     if ("unavailable" in opened || !showsSame(opened.doc, editor.state.doc)) {
       around.load(host, next);
@@ -153,7 +160,7 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     around.flush(host);
     // A table row is one line.
     const cell = host.editor && inTable(host.editor.state.doc, draftKey.getState(host.editor.state)!.pos);
-    const written = host.draft && addAt(host.accepted, host.draft.at, cell ? text.replace(/\n+/g, " ") : text);
+    const written = host.draft && addAt(host.accepted, host.draft.at, atPoint(host.accepted, host.draft, cell ? text.replace(/\n+/g, " ") : text, Boolean(cell)));
     if (written) commit(host, written);
   }
 
@@ -162,13 +169,14 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     const { editor } = host;
     const change = host.dirty && host.draft && editor ? draftChange(host.draft, editor.state.doc) : null;
     const line = change != null && pending(editor!, change);
+    const cell = change != null && inTable(editor!.state.doc, draftKey.getState(editor!.state)!.pos);
     around.load(host, text);
     if (line) {
       // eslint-disable-next-line lingui/no-unlocalized-strings -- a ProseMirror key name
       editor!.commands.keyboardShortcut("Enter");
       return;
     }
-    const written = change && host.draft && addAt(host.accepted, host.draft.at, asMarkdown(change.text), change.removed);
+    const written = change && host.draft && addAt(host.accepted, host.draft.at, atPoint(host.accepted, host.draft, asMarkdown(change.text), cell), change.removed);
     if (written) commit(host, written);
   }
 
