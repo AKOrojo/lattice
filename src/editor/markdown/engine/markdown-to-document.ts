@@ -19,6 +19,7 @@ import { ANCHOR_SOURCE, type RawBlockKind } from "./engine-schema";
 import { detailsRange } from "./html-details";
 import { htmlElementRange, svgParagraph } from "./html-blocks";
 import { htmlImage, imageKey } from "./html-image";
+import { parseRow } from "./media-row";
 import {
   CALLOUT, COMPONENTS_WITH_BODY, DETAILS, MODELLED_COMPONENTS, findClosingTag, readOpenTag, type ComponentProp,
 } from "./mdx-components";
@@ -29,7 +30,7 @@ import { spanColor } from "./inline-color";
 import { alignTextSource } from "./text-source-alignment";
 import { itemWithEmptyItems } from "./list-empty-items";
 import { authoredBlank, blankBetween, looseItem, spaced } from "./list-looseness";
-import { end, sliceOf, start, Unmodelled, type Positioned } from "./source-slices";
+import { end, sliceOf, start, Unmodelled, withoutPrefixes, type Positioned } from "./source-slices";
 import { inferPaperSpans, looksLikeLayoutMarker, readLayoutMarker, spansFit, type Span } from "./table-spans";
 
 type Mark = NonNullable<JSONContent["marks"]>[number];
@@ -261,6 +262,9 @@ function block(node: RootContent, context: Context): JSONContent {
   switch (node.type) {
     case "paragraph": {
       const source = sliceOf(node, context);
+      // Pictures and pages side by side (media-row.ts).
+      const lines = withoutPrefixes(node, context);
+      if (parseRow(lines)) return rawBlock("html", lines);
       // A whole-paragraph `\[…\]` on one line is a formula (R-RT-21).
       const single = source.match(SINGLE_LINE_DISPLAY);
       if (single) return { type: "paragraph", content: [{ type: "latticeMath", attrs: { tex: single[1], source } }] };
@@ -424,7 +428,9 @@ function listItem(item: ListItem, context: Context): JSONContent {
   const [head, ...rest] = item.children;
   // An image written as HTML on the item's line ("- <img src=…>") is its text, as "- ![…](…)" is: CommonMark reads
   // that line as an HTML block, but the editor writes an item whose text is only an image that way.
-  const opensWithText = head?.type === "paragraph" || (head?.type === "html" && htmlImage(sliceOf(head, context)) != null);
+  // A row of pictures is a block, so an item whose line holds one has no text of its own.
+  const opensWithText = (head?.type === "paragraph" && !parseRow(withoutPrefixes(head, context)))
+    || (head?.type === "html" && htmlImage(sliceOf(head, context)) != null);
   // An item that starts with another block (a list, a quote, code) has no text of its own: the editor writes an item
   // whose text is empty without it ("- - b", the child list on the item's line), so the empty text comes back before
   // those blocks. That includes a `#` heading ("- ## Methods"). A heading underlined with `-` or `=` stays

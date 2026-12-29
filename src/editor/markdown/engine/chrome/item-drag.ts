@@ -1,6 +1,8 @@
 /**
  * Moving a block or list item by pointer drag (block-controls.tsx's grip,
  * list-folds.ts's bullet, an image, an HTML block's label and a task's box).
+ * A picture or page dragged to the side of another joins it in a row, shown by
+ * an upright drop line (media-drop.ts).
  * The drag is ProseMirror transactions, not native drag and drop, so it
  * behaves the same in WebKit. Without a move of more than 4 px a press and
  * release is a click, which the caller decides what it means. A block selected
@@ -20,18 +22,26 @@ import { chooseBlock } from "../block-keys";
 import { moveInlineImage, moveRun, runAt } from "../block-move";
 import { BlockSelection, selectedBlocks } from "../block-selection";
 import { edgeScrollStep } from "../edge-scroll";
+import { leaveRestingSource } from "../resting-source";
 import { isItem, isList } from "../list-fold-model";
 import { scrollerOf } from "../viewport-anchor";
+import { dropOutOfRow } from "../media-move";
+import { besideSlot, draggedMedia, dropBesideSlot, ratioIn, type SideSlot } from "./media-drop";
 import { gapSlots, isRightToLeft, itemSlots, pickSlot, startEdge, type Slot } from "./drop-slots";
 
-/** A block the drag moves: its DOM, its position, and what kind it is; an `image` is one inside a line of text. */
-export type DragTarget = { element: HTMLElement; position: number; kind: "block" | "item" | "list" | "image" };
+/**
+ * A block the drag moves: its DOM, its position, and what kind it is; an `image`
+ * is one inside a line of text, a `media` item `index` of the row at `position`.
+ */
+export type DragTarget = BlockTarget | { element: HTMLElement; position: number; kind: "media"; index: number };
+/** `picture` is the image pressed itself, where its drag moves the block around it (an item's grip or box carries none). */
+type BlockTarget = { element: HTMLElement; position: number; kind: "block" | "item" | "list" | "image"; picture?: number };
 
 /** A press that moves less than this is a click. */
 const DRAG_THRESHOLD = 4;
 
 /** The target a drag of the block at `position` itself takes (not its grip): an item's first block stands for the item. */
-export function blockDragTarget(view: EditorView, position: number): DragTarget | null {
+export function blockDragTarget(view: EditorView, position: number): BlockTarget | null {
   const $at = view.state.doc.resolve(position);
   const item = $at.depth > 0 && $at.index() === 0 && isItem($at.parent);
   const at = item ? $at.before() : position;
@@ -42,7 +52,10 @@ export function blockDragTarget(view: EditorView, position: number): DragTarget 
 /** An image alone on its line is dragged as that block; one among text leaves the line. */
 export function imageDragTarget(view: EditorView, position: number): DragTarget | null {
   const $at = view.state.doc.resolve(position);
-  if ($at.parent.type.name === "paragraph" && $at.parent.childCount === 1) return blockDragTarget(view, $at.before());
+  if ($at.parent.type.name === "paragraph" && $at.parent.childCount === 1) {
+    const target = blockDragTarget(view, $at.before());
+    return target && { ...target, picture: position };
+  }
   const element = view.nodeDOM(position);
   return element instanceof HTMLElement ? { element, position, kind: "image" } : null;
 }
@@ -96,6 +109,10 @@ export function beginItemDrag(view: EditorView, target: DragTarget, start: { cli
   document.body.append(line);
   let ghost: HTMLElement | null = null;
   let slot: Slot | null = null;
+  let side: SideSlot | "stay" | null = null;
+  // Every position the drag holds is one in this document; a document changed under it (another writer, the file on
+  // disk) would have them name other things.
+  const pressed = view.state.doc;
   let pointer = { x: start.clientX, y: start.clientY };
   let scrolling: number | null = null;
   let captured: number | null = null;
@@ -107,12 +124,36 @@ export function beginItemDrag(view: EditorView, target: DragTarget, start: { cli
 
   const aim = () => {
     if (view.isDestroyed || !ghost) return;
+    if (view.state.doc !== pressed) {
+      swallowHeldRelease();
+      stop();
+      return;
+    }
+    const media = draggedMedia(view, target);
+    side = media ? besideSlot(view, media, pointer.x, pointer.y, copying) : null;
+    const beside = side === "stay" ? null : side;
+    line.classList.toggle("is-side", beside !== null);
+    line.style.height = beside ? `${beside.height}px` : "";
+    if (side === "stay") {
+      slot = null;
+      line.hidden = true;
+      return;
+    }
+    if (side) {
+      slot = null;
+      line.hidden = false;
+      line.style.top = `${side.top}px`;
+      line.style.left = `${side.x - 1}px`;
+      line.style.width = "";
+      return;
+    }
     const run = runAt(view.state, target.position);
     const node = view.state.doc.nodeAt(run.from);
     const parent = view.state.doc.resolve(run.from).parent;
-    const list = target.kind === "image" ? null : isList(parent) ? parent : run.first === run.last && node && isList(node) ? node : null;
+    const inside = target.kind === "image" || target.kind === "media";
+    const list = inside ? null : isList(parent) ? parent : run.first === run.last && node && isList(node) ? node : null;
     // A copy takes nothing out, so no place is ruled out for holding what is carried.
-    const moved = target.kind === "image" ? { ...run, from: target.position, to: target.position } : copying ? { ...run, to: run.from } : run;
+    const moved = inside ? { ...run, from: target.position, to: target.position } : copying ? { ...run, to: run.from } : run;
     const slots = gapSlots(view, moved, list);
     if (list) slots.push(...itemSlots(view, moved));
     slot = pickSlot(slots, pointer.y, startAt + pointer.x - start.clientX);
@@ -202,7 +243,9 @@ export function beginItemDrag(view: EditorView, target: DragTarget, start: { cli
       return;
     }
     swallowClick();
-    if (slot) drop(view, target, slot, copying);
+    if (view.state.doc === pressed && side !== "stay" && (slot || side)) drop(view, target, slot, side, copying);
+    // A drag that wrote nothing leaves the caret where it was, which in a file opening on a row is inside its source.
+    leaveRestingSource(view);
     view.focus();
     finish(true);
   };
@@ -224,15 +267,38 @@ export function beginItemDrag(view: EditorView, target: DragTarget, start: { cli
   scroller?.addEventListener("scroll", aim, { passive: true });
 }
 
-function drop(view: EditorView, target: DragTarget, slot: Slot, copy: boolean): void {
+function drop(view: EditorView, target: DragTarget, slot: Slot | null, side: SideSlot | null, copy: boolean): void {
   const editor = (view.dom as HTMLElement & { editor?: Editor }).editor!;
-  dispatchBlocks(editor, (state) => {
-    const transaction = target.kind === "image"
-      ? (slot.drop.kind === "gap" ? moveInlineImage(state, target.position, slot.drop.pos, copy) : null)
-      : moveRun(state, runAt(state, target.position), slot.drop, copy);
+  const pressed = view.state.doc;
+  const dropped = dispatchBlocks(editor, (state) => {
+    // The pending edit written first may itself have replaced the document.
+    if (state.doc !== pressed) return null;
+    const gap = slot?.drop.kind === "gap" ? slot.drop.pos : null;
+    const transaction = side
+      ? dropBesideSlot(view, target, side, copy)
+      : target.kind === "image"
+        ? (gap === null ? null : moveInlineImage(state, target.position, gap, copy))
+        : target.kind === "media"
+          ? (gap === null ? null : dropOutOfRow(state, { pos: target.position, index: target.index }, gap, ratioIn(view), copy))
+          : moveRun(state, runAt(state, target.position), slot!.drop, copy);
     // What landed is selected as blocks, so the arrows go on from it.
     return transaction && chooseBlock(transaction);
   });
+  if (dropped) keepSelection(view);
+}
+
+/**
+ * A press on a picture is the surface's too, and the release that ends the drag
+ * would leave the caret under the pointer: inside a row, that opens its source.
+ * The window hears that `mouseup` after the surface has.
+ */
+function keepSelection(view: EditorView): void {
+  const { doc, selection } = view.state;
+  const keep = () => {
+    if (!view.isDestroyed && view.state.doc === doc && !view.state.selection.eq(selection)) view.dispatch(chooseBlock(view.state.tr.setSelection(selection)));
+  };
+  window.addEventListener("mouseup", keep, { once: true });
+  setTimeout(() => window.removeEventListener("mouseup", keep), 0);
 }
 
 /**

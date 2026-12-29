@@ -11,6 +11,7 @@ import { closeColorSpan, foregroundColor, spanColor } from "./inline-color";
 import { UPPERCASE_CHECK, type LatticeNodeStyle } from "./markdown-syntax";
 import { imageKey, writeImageTag } from "./html-image";
 import { INLINE_HTML_TAGS } from "./inline-syntax";
+import { parseRow } from "./media-row";
 import { citationKey, displayMathTex, SINGLE_LINE_DISPLAY } from "./markdown-to-document";
 import { writeOpenTag, type ComponentProp } from "./mdx-components";
 import { semanticKey } from "./semantic-key";
@@ -96,6 +97,8 @@ function unspacedBlock(node: PmNode, options: SerializeOptions): MdNode {
       return { type: "footnoteDefinition", identifier: label.toLowerCase(), label, children: blocks(node.children, options) };
     }
     default:
+      // A row of pictures is read from a paragraph, and written as one so it keeps a blank line after text.
+      if (node.type.name === "latticeRawBlock" && parseRow(node.textContent)) return { type: "paragraph", children: [{ type: "latticeRaw", value: node.textContent }] };
       // Raw blocks, and defensively anything unknown: its text is its Markdown.
       return { type: "html", value: node.textContent };
   }
@@ -297,14 +300,15 @@ function leaves(parent: PmNode): Leaf[] {
  */
 function image(attrs: Record<string, unknown>): MdNode {
   if (typeof attrs.source === "string" && attrs.sourceKey === imageKey(attrs)) return { type: "latticeRaw", value: attrs.source };
-  const width = typeof attrs.width === "number" && attrs.width > 0 ? Math.round(attrs.width) : null;
+  const width = typeof attrs.width === "number" && attrs.width > 0 ? Math.round(attrs.width)
+    : typeof attrs.width === "string" && attrs.width.endsWith("%") ? attrs.width : null;
   if (!attrs.html && width == null && !attrs.align) {
     return { type: "image", url: attrs.src ?? "", alt: attrs.alt ?? "", title: attrs.title ?? null };
   }
   const props: ComponentProp[] = [{ name: "src", kind: "string", value: String(attrs.src ?? "") }];
   if (attrs.alt) props.push({ name: "alt", kind: "string", value: String(attrs.alt) });
   if (attrs.title) props.push({ name: "title", kind: "string", value: String(attrs.title) });
-  if (width != null) props.push({ name: "width", kind: "number", value: width });
+  if (width != null) props.push(typeof width === "number" ? { name: "width", kind: "number", value: width } : { name: "width", kind: "string", value: width });
   if (attrs.align) props.push({ name: "align", kind: "string", value: String(attrs.align) });
   return { type: "latticeRaw", value: writeImageTag(props) };
 }

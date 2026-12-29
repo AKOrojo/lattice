@@ -14,6 +14,9 @@
  * resized from its edges as an image is (R-BLK-3); the new size goes back into
  * the source's own width and height.
  *
+ * A block that is a row of pictures and pages is drawn side by side
+ * (media-row-view.tsx).
+ *
  * Clean implementation for Lattice; spec: docs/visual-editor-spec.md.
  */
 import { useLayoutEffect, useReducer, useRef } from "react";
@@ -24,8 +27,11 @@ import { Code, Eye } from "lucide-react";
 import { IconButton } from "../../../../components/ui/icon-button";
 import { useProjectImageReader } from "../../project-image-host";
 import { iframeSize, resizeIframe, type IframeSize } from "../iframe-source";
+import { parseRow } from "../media-row";
 import { ResizeHandles, useEdgeResize } from "./edge-resize";
 import { HtmlSandboxFrame } from "./html-sandbox-frame";
+import { MediaRowView, RowImage } from "./media-row-view";
+import { htmlImage } from "../html-image";
 import { PROJECT_SRC_ATTRIBUTE, sanitizeHtmlPreview } from "./html-sanitize";
 import { beginItemDrag, blockDragTarget } from "../chrome/item-drag";
 import { onLiveNode } from "./view-chrome";
@@ -97,6 +103,10 @@ export function HtmlBlockView({ node, editor, getPos }: NodeViewProps) {
   const editable = editor.isEditable;
   const source = node.textContent;
   const iframe = iframeSize(source);
+  const row = parseRow(source);
+  // A block edited down to one <img> is an image node only once the file is read again; until then it is drawn as the
+  // picture it will be, not in the shadow root, where no drag finds it and a network source is stripped.
+  const lone = row ? null : htmlImage(source);
   // A read-only view has no caret to follow, so its source is a plain toggle.
   const [readOnlySource, setReadOnlySource] = useReducer((_shown: boolean, next: boolean) => next, false);
   const caretInside = useEditorState({
@@ -136,8 +146,9 @@ export function HtmlBlockView({ node, editor, getPos }: NodeViewProps) {
   };
 
   return (
-    <NodeViewWrapper className="lx-md-raw" data-kind="html" data-preview={!sourceShown} role="group" aria-label={t`HTML`}>
-      <span className="lx-md-raw-header" contentEditable={false}>
+    <NodeViewWrapper className="lx-md-raw" data-kind="html" data-preview={!sourceShown} data-row={(row && !sourceShown) || undefined} role="group" aria-label={t`HTML`}>
+      {/* A row carries its own handles and buttons on its items; the header would lie over the last one. */}
+      {(!row || sourceShown) && <span className="lx-md-raw-header" contentEditable={false}>
         <span
           className="lx-md-raw-label"
           data-drag={editable || undefined}
@@ -162,8 +173,9 @@ export function HtmlBlockView({ node, editor, getPos }: NodeViewProps) {
             {sourceShown ? <Eye aria-hidden="true" /> : <Code aria-hidden="true" />}
           </IconButton>
         )}
-      </span>
-      {!sourceShown && (
+      </span>}
+      {!sourceShown && row && <MediaRowView node={node} editor={editor} getPos={getPos} row={row} onEditSource={editSource} />}
+      {!sourceShown && !row && (
         <div
           className="lx-md-html-preview"
           contentEditable={false}
@@ -174,7 +186,13 @@ export function HtmlBlockView({ node, editor, getPos }: NodeViewProps) {
             editSource();
           }}
         >
-          {iframe
+          {lone
+            ? (
+              <div className="lx-md-lone-picture" data-sized={lone.attrs?.width != null || undefined} style={{ width: lone.attrs?.width ?? undefined }}>
+                <RowImage item={{ tag: "img", source: source.trim(), from: 0, width: 0 }} editable={false} sized={lone.attrs?.width != null} onChange={() => {}} />
+              </div>
+            )
+            : iframe
             ? <ResizableIframe node={node} editor={editor} getPos={getPos} size={iframe} />
             : RUNNABLE_HTML.test(source)
               ? <HtmlSandboxFrame source={source} />
