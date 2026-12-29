@@ -210,7 +210,7 @@ impl EditorPanel {
                     "draft-end-confirm",
                     t!("End"),
                     |this, window, cx| {
-                        this.finish_draft(window, cx);
+                        this.request_end(false, window, cx);
                     },
                 ))
                 .child(button(

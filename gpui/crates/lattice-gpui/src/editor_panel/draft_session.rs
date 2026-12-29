@@ -35,6 +35,8 @@ const DURATIONS: [u16; 8] = [5, 10, 15, 25, 45, 60, 90, 0];
 const TICK: Duration = Duration::from_millis(250);
 /// Spec: changed text is saved this often while drafting, without a build.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
+/// How long the end of a draft waits for the page.
+const PAGE_ANSWER: Duration = Duration::from_millis(500);
 const NOTICE: Duration = Duration::from_millis(1600);
 const END_CARD: Duration = Duration::from_secs(10);
 
@@ -73,6 +75,8 @@ struct Running {
     notice: Option<(keys::Refused, Task<()>)>,
     /// The Markdown view to go back to.
     came_from: Option<DocumentView>,
+    /// An end waiting for the page's last words: whether time ran out.
+    finishing: Option<(bool, Task<()>)>,
     saved: Instant,
     /// The second the status bar last showed.
     shown: u64,
@@ -171,19 +175,20 @@ impl EditorPanel {
         if !self.can_draft(cx) {
             return;
         }
-        // A `.tex` file's Visual page drafts in place. Elsewhere the source
-        // takes a visual view's place, at the page's caret, before the gate
-        // reads it.
+        // A Markdown page and a `.tex` file's Visual view draft in place;
+        // elsewhere the source takes a visual view's place. The gate reads the
+        // source editor's caret, so the page's is taken there first.
         let at = self.page_caret(cx);
         let on_page = self.shows_latex_visual(cx);
-        self.draft_session.source_only = !on_page;
+        let paged = self.has_markdown_page();
+        self.draft_session.source_only = !(paged || on_page);
         self.draft_session.page_composing = false;
         self.sync_latex_view(window, cx);
         let came_from = self
             .views
             .as_ref()
             .map(|views| views.view())
-            .filter(|view| *view == DocumentView::Preview);
+            .filter(|view| *view == DocumentView::Preview && !paged);
         if came_from.is_some() {
             self.set_document_view(DocumentView::Source, window, cx);
         }
@@ -202,6 +207,9 @@ impl EditorPanel {
             .update(cx, |lattice, cx| lattice.start_draft(file, window, cx));
         // Conflict choices show only where the file can be edited.
         self.paint_conflicts(cx);
+        if let Some(page) = self.markdown_document().cloned() {
+            self.show_page_draft(&page, cx);
+        }
         self.focus_writing(window, cx);
         let tick = cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -220,6 +228,7 @@ impl EditorPanel {
             confirming: false,
             notice: None,
             came_from,
+            finishing: None,
             saved: Instant::now(),
             shown: 0,
             inserting: true,
@@ -230,7 +239,7 @@ impl EditorPanel {
         });
         // Vim starts in insert mode. The editor has to be drawn before it
         // can take the action.
-        if !on_page {
+        if !on_page && !self.drafts_in_page() {
             cx.on_next_frame(window, |this, window, cx| {
                 if let Some(gate) = this.draft_gate(cx)
                     && !gate.update(cx, |gate, cx| gate.takes_input(window, cx))
@@ -302,10 +311,15 @@ impl EditorPanel {
         let Some(gate) = self.draft_gate(cx) else {
             return;
         };
-        let composing = gate.update(cx, |gate, cx| gate.composing(window, cx));
-        let focused = self.editor.focus_handle(cx).is_focused(window);
+        let page = self.markdown_document().map(|page| page.read(cx));
         // A page's composition is let finish while the page is up.
-        let page_composing = self.draft_session.page_composing && self.shows_latex_visual(cx);
+        let page_composing = page.is_some_and(|page| page.composing_in_page())
+            || (self.draft_session.page_composing && self.shows_latex_visual(cx));
+        let page_focused = page
+            .and_then(|page| page.focus_handle(cx))
+            .is_some_and(|focus| focus.contains_focused(window, cx));
+        let composing = gate.update(cx, |gate, cx| gate.composing(window, cx)) || page_composing;
+        let focused = self.editor.focus_handle(cx).is_focused(window) || page_focused;
         let dirty = self.is_dirty(cx);
         let State::Running(running) = &mut self.draft_session.state else {
             return;
@@ -313,7 +327,7 @@ impl EditorPanel {
         // A composition under way is let finish; one left behind in another
         // file is committed by the end.
         if running.time_up() && !(composing && focused) && !page_composing {
-            self.end_draft(true, window, cx);
+            self.request_end(true, window, cx);
             return;
         }
         let second = running.elapsed().as_secs();
@@ -326,13 +340,67 @@ impl EditorPanel {
         }
     }
 
+    /// The words the draft that just ended counted, while its card is up.
+    // Only the macOS journeys call it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn drafted_words(&self) -> Option<usize> {
+        match self.draft_session.state {
+            State::Ended { words, .. } => Some(words),
+            _ => None,
+        }
+    }
+
     /// End the draft, unlock the file and give back what was written.
+    // Only the macOS journeys call it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn finish_draft(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<String> {
         self.end_draft(false, window, cx)
+    }
+
+    /// End the draft, after a Markdown page has written what it still holds:
+    /// those words count too.
+    pub(crate) fn request_end(
+        &mut self,
+        timed_out: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = self
+            .markdown_document()
+            .filter(|_| self.has_markdown_page())
+            .cloned();
+        let State::Running(running) = &mut self.draft_session.state else {
+            return;
+        };
+        let Some(page) = page else {
+            self.end_draft(timed_out, window, cx);
+            return;
+        };
+        if running.finishing.is_some() {
+            return;
+        }
+        // A page that never answers does not hold the draft open.
+        let timeout = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(PAGE_ANSWER).await;
+            this.update_in(cx, |this, window, cx| this.page_finished(window, cx))
+                .ok();
+        });
+        running.finishing = Some((timed_out, timeout));
+        page.update(cx, |page, cx| page.finish_page_draft(cx));
+    }
+
+    fn page_finished(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let State::Running(Running {
+            finishing: Some((timed_out, _)),
+            ..
+        }) = &self.draft_session.state
+        {
+            self.end_draft(*timed_out, window, cx);
+        }
     }
 
     fn end_draft(
@@ -356,6 +424,9 @@ impl EditorPanel {
         self.draft_session.source_only = false;
         self.sync_latex_view(window, cx);
         self.forward_latex_draft(cx);
+        if let Some(page) = self.markdown_document().cloned() {
+            self.show_page_draft(&page, cx);
+        }
         if let Some(view) = running.came_from {
             self.set_document_view(view, window, cx);
         }

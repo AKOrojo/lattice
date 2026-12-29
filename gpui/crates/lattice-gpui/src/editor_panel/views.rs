@@ -84,7 +84,7 @@ pub fn has_views(path: &std::path::Path) -> bool {
         || super::bib_view::is_bib_path(path)
 }
 
-fn is_html(path: &std::path::Path) -> bool {
+pub(super) fn is_html(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|extension| {
         extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
     })
@@ -463,7 +463,11 @@ impl EditorPanel {
                 preview.update(cx, |preview, cx| preview.set_source(text, cx))
             }
             Some(Preview::Markdown(document)) => {
-                document.update(cx, |document, cx| document.set_source(text, cx))
+                let at = self.draft_at(cx);
+                document.update(cx, |document, cx| {
+                    document.draft_moved(at);
+                    document.set_source(text, cx)
+                })
             }
             None => {}
         }

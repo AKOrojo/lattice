@@ -34,10 +34,16 @@ export type VisualAnnotationComposer = {
 type VisualNoteDetails = { quote: string; intent?: AnnotationIntent; revise: boolean };
 
 export type VisualMarkdownEditorProps = {
+  /**
+   * A timed draft is running: input may only add at `at`, an index into
+   * `text` (a change of `at` alone is read when new text is).
+   */
+  draft?: { at: number; focus?: boolean; onRefused: (kind: "delete" | "cut" | "undo") => void } | null;
   text: string;
   activePath: string;
   projectRoot?: string;
-  onChangeMarkdown: (next: string, expected: string) => boolean;
+  /** `at` is where in `expected` a running draft added the text. */
+  onChangeMarkdown: (next: string, expected: string, draft?: { at: number; replaced: string }) => boolean;
   onFlushPendingChange?: (flush: (() => boolean) | null) => void;
   optimizeForReading?: boolean;
   /**

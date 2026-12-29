@@ -84,6 +84,9 @@ impl EditorPanel {
         self.forward_markdown_review(&document, cx);
         self.forward_markdown_annotations(&document, cx);
         self.forward_annotation_review(&document, cx);
+        if self.drafting(cx) {
+            self.show_page_draft(&document, cx);
+        }
         document
     }
 
@@ -107,7 +110,8 @@ impl EditorPanel {
                 draft,
             } => {
                 if self.drafting(cx) {
-                    self.take_draft_page_edit(document, base, source, draft.as_ref(), window, cx)
+                    let (claim, join) = (draft.as_ref(), join.unwrap_or(false));
+                    self.take_draft_page_edit(document, base, source, claim, join, window, cx)
                 } else {
                     self.take_markdown_edit(document, base, source, *join, window, cx)
                 }
@@ -115,6 +119,7 @@ impl EditorPanel {
             MarkdownEvent::Undo | MarkdownEvent::Redo if self.drafting(cx) => {
                 self.page_draft_refused("undo", cx)
             }
+            MarkdownEvent::Draft(event) => self.on_page_draft(event, window, cx),
             MarkdownEvent::Undo => self
                 .editor
                 .update(cx, |editor, cx| editor.undo(&Undo, window, cx)),

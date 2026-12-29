@@ -38,6 +38,7 @@ import { insertFootnote } from "./slash-items";
 import { popupMotionClassName } from "../../../../components/ui/popup-motion";
 import { BlockTypeMenu, ToolbarButton, ToolbarDivider } from "./selection-toolbar-parts";
 import { TOOLBAR_BLOCK_TYPES, TOOLBAR_MARKS } from "./selection-toolbar-items";
+import { drafting } from "../draft-lock";
 
 type BlockCommand = { active: (editor: Editor) => boolean; apply: (editor: Editor) => void };
 
@@ -259,6 +260,7 @@ export function SelectionToolbar({ editor, host }: { editor: Editor; host: Chrom
       scope: scopeOf(current),
       block: TOOLBAR_BLOCK_TYPES.find((type) => BLOCK_COMMANDS[type.id].active(current))?.id ?? "text",
       link: current.isActive("link"),
+      drafting: drafting(current.state),
     }),
   });
   // The toolbar floats in a layer of its own (outside the scrolling article so
@@ -274,7 +276,8 @@ export function SelectionToolbar({ editor, host }: { editor: Editor; host: Chrom
     return () => layer.remove();
   }, [layer]);
   const { onCreateComment, onViewInSource, annotationComposer } = host.props();
-  const editable = editor.isEditable;
+  // A draft leaves only what changes no text: commenting.
+  const editable = editor.isEditable && !state.drafting;
   // Selected blocks show only what applies to all of them; a text range shows everything.
   const scope = state.scope;
   const styled = editable && scope !== "other";

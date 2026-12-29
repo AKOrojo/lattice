@@ -47,6 +47,7 @@ import type { SourceMap } from "../source-map";
 import { popupMotionClassName } from "../../../../components/ui/popup-motion";
 import { notifyError } from "../../../../telemetry/app-notify";
 import { useDismissOnOutsidePointer } from "../../../../hooks/use-dismiss-on-outside-pointer";
+import { drafting } from "../draft-lock";
 
 function place(element: HTMLElement, anchor: { getBoundingClientRect: () => DOMRect }, placement: "top" | "bottom" = "top") {
   void computePosition(anchor, element, {
@@ -277,7 +278,7 @@ export function ChangePopover({ editor, host }: { editor: Editor; host: ChromeHo
       {actions.canAct() && (
         <span className="lx-md-change-actions">
           <Button variant="tinted" size="compact" onClick={() => act(actions.onAccept)}><Check size={14} aria-hidden="true" />{t`Accept`}</Button>
-          <Button variant="ghost" size="compact" onClick={() => act(actions.onReject)}><X size={14} aria-hidden="true" />{t`Reject`}</Button>
+          <Button variant="ghost" size="compact" disabled={drafting(editor.state)} onClick={() => act(actions.onReject)}><X size={14} aria-hidden="true" />{t`Reject`}</Button>
         </span>
       )}
     </div>,

@@ -13,7 +13,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useLingui } from "@lingui/react/macro";
 import type { EditorOptions } from "@tiptap/core";
-import { Selection, TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { InlineMessage } from "../../../components/ui/inline-message";
@@ -24,10 +23,8 @@ import { openMarkdownLink } from "../markdown-link-routing";
 import { markdownPreviewSyncPolicy } from "../markdown-preview-sync-policy";
 import { ProjectImageHostProvider } from "../project-image-host";
 import { DocumentHeadingRail } from "../document-heading-rail";
-import type { VisualMarkdownEditorProps, VisualRevealTarget } from "../visual-editor-props";
-import { resolveCommentAnchor } from "../../comments/editor-comment-data";
-import { focusWhenShown } from "../../focus-when-shown";
-import { revealPosition, scrollToTarget } from "./block-window";
+import type { VisualMarkdownEditorProps } from "../visual-editor-props";
+import { scrollToTarget } from "./block-window";
 import { REFRESH_ANCHORS, plannedHeadings } from "./heading-anchors";
 import { NO_HEADINGS, railHeadings, sameHeadings } from "./rail-headings";
 import { PassiveView, passiveFor, revealPassiveLine } from "./passive-view";
@@ -42,11 +39,15 @@ import { initialDocument, rebindBaseline } from "./initial-document";
 import { SourceMap } from "./source-map";
 import { selectionMarkdown } from "./selection-markdown";
 import { buildOverlays, setOverlays } from "./source-overlays";
-import { REVEAL_FLASH_MS, setRevealFlash } from "./reveal-flash";
+import { landOn, revealTarget } from "./reveal-target";
 import { TableControls } from "./views/table-controls";
 import { EngineChrome, EngineFindBar, createChrome } from "./chrome/engine-chrome";
 import { watchPointerHold, type PointerHold } from "../../../lib/pointer-hold";
 import { CANONICAL } from "./canonical-meta";
+import { caretRowColumn } from "./draft-caret";
+import { draftHost } from "./draft-host";
+import { draftLockExtension } from "./draft-lock";
+import type { DraftPoint } from "./draft-publication";
 import { replaceDocument } from "./replace-document";
 import "./lattice-visual-editor.css";
 import "./lattice-visual-blocks.css";
@@ -72,6 +73,8 @@ type Host = {
   baseline: MarkdownBaseline | null;
   /** The publisher bound to `path`, kept so a path switch still publishes to the old file. */
   publish: (next: string, expected: string) => boolean;
+  /** The running draft's writing point; null outside one. */
+  draft: DraftPoint | null;
   /** An edit is waiting for its debounced publication. */
   dirty: boolean;
   /** A publication the host rejected, kept until canonical text arrives to rebase onto. */
@@ -140,7 +143,8 @@ function reportSelection(host: Host) {
   if (!editor || editor.isDestroyed) return;
   const { selection } = editor.state;
   if (props.onCaretChange && !host.dirty) {
-    const caret = sourceMapOf(host)?.positionToRowColumn(selection.head);
+    const map = sourceMapOf(host);
+    const caret = map && caretRowColumn(editor.state.doc, map, selection.head);
     const key = caret ? caret.join(":") : "";
     if (caret && key !== host.reported.caret) {
       host.reported.caret = key;
@@ -168,72 +172,6 @@ function clearTimers(host: Host) {
 /** How long a jump waits for the document it names to be the one shown before giving up. */
 const REVEAL_WAIT_MS = 3000;
 
-/** The text offset where 1-based `line` of `text` starts, clamped to the text. */
-function lineOffset(text: string, line: number): number {
-  let offset = 0;
-  for (let row = 1; row < line; row += 1) {
-    const next = text.indexOf("\n", offset);
-    if (next < 0) return offset;
-    offset = next + 1;
-  }
-  return offset;
-}
-
-/**
- * The document range a jump lands on: the comment's anchor, or the start of
- * the line — or, for a line nothing shown sits on (a blank line, hidden
- * markup), the start of the next block that is shown.
- */
-function targetRange(host: Host, map: SourceMap, target: VisualRevealTarget): { from: number; to: number } | null {
-  if ("commentId" in target) {
-    const comment = host.props.editorComments?.find((item) => item.id === target.commentId);
-    const anchor = comment && resolveCommentAnchor(map.text, comment);
-    if (!anchor) return null;
-    const from = map.offsetToPosition(anchor.from, "forward");
-    const to = map.offsetToPosition(anchor.to, "backward");
-    return from == null ? null : { from, to: to != null && to > from ? to : from };
-  }
-  const offset = lineOffset(map.text, target.line);
-  const exact = map.offsetToPosition(offset, "forward");
-  if (exact != null) return { from: exact, to: exact };
-  const labels = map.labels();
-  const label = labels.find((entry) => entry.to >= offset) ?? labels.at(-1);
-  if (!label) return null;
-  const from = map.offsetToPosition(label.from, "forward") ?? label.pos + 1;
-  return { from, to: from };
-}
-
-/** Land on `target`: select it, center it, mark its block for a moment. False when it is not in the shown document. */
-function revealTarget(host: Host, target: VisualRevealTarget): boolean {
-  const map = sourceMapOf(host);
-  const range = map && targetRange(host, map, target);
-  return Boolean(range) && landOn(host, range!);
-}
-
-/** Select `range`, center its start and mark its top-level block for a moment. */
-function landOn(host: Host, range: { from: number; to: number }): boolean {
-  const { editor } = host;
-  if (!editor || editor.isDestroyed) return false;
-  const { view } = editor;
-  const { doc } = view.state;
-  const from = Math.min(range.from, doc.content.size);
-  const $from = doc.resolve(from);
-  const blockFrom = $from.depth ? $from.before(1) : from;
-  const blockNode = doc.nodeAt(blockFrom);
-  const selection = range.to > from ? TextSelection.create(doc, from, Math.min(range.to, doc.content.size)) : Selection.near($from);
-  // Selecting first pins (and so draws) the target's block in a windowed document.
-  const transaction = view.state.tr.setSelection(selection);
-  view.dispatch(blockNode ? setRevealFlash(transaction, { from: blockFrom, to: blockFrom + blockNode.nodeSize }) : transaction);
-  focusWhenShown({ dom: view.dom, focus: () => view.focus(), hasFocus: () => view.hasFocus(), alive: () => !editor.isDestroyed });
-  revealPosition(view, selection.from);
-  if (host.revealTimer) clearTimeout(host.revealTimer);
-  host.revealTimer = setTimeout(() => {
-    host.revealTimer = null;
-    if (!editor.isDestroyed) editor.view.dispatch(setRevealFlash(editor.view.state.tr, null));
-  }, REVEAL_FLASH_MS);
-  return true;
-}
-
 /**
  * Serialize and publish a pending edit. Returns whether the document is safe to
  * hand to another owner: false while an IME composition is open, and once when
@@ -244,6 +182,7 @@ function publishPending(host: Host, allowDuringComposition = false): boolean {
   const { editor } = host;
   if (!host.dirty || !editor || editor.isDestroyed || !host.baseline) return true;
   if (host.composing && !allowDuringComposition) return false;
+  if (host.draft) return draftSide.publish(host);
   host.dirty = false;
   let result: ReturnType<typeof serializeMarkdown>;
   try {
@@ -253,7 +192,12 @@ function publishPending(host: Host, allowDuringComposition = false): boolean {
     console.warn("[lattice-visual-editor] not publishing an unwritable document", error);
     return true;
   }
-  if (result.text === host.accepted) return true;
+  if (result.text === host.accepted) {
+    // A new empty line writes nothing, but the caret moved onto it, and its block still maps.
+    host.baseline = adoptNodes(result.baseline, editor.state.doc);
+    reportSelection(host);
+    return true;
+  }
   if (host.publish(result.text, host.accepted)) {
     host.accepted = result.text;
     host.baseline = adoptNodes(result.baseline, editor.state.doc);
@@ -266,6 +210,17 @@ function publishPending(host: Host, allowDuringComposition = false): boolean {
   host.rejected = result.text;
   return false;
 }
+
+/** The draft's side of the editor (draft-host.ts). */
+const draftSide = draftHost<Host>({
+  load: (host, text) => loadDocument(host, text),
+  sourceMap: (host) => sourceMapOf(host),
+  flush: (host) => publishPending(host, true),
+  published: (host) => {
+    refreshOverlays(host);
+    reportSelection(host);
+  },
+});
 
 function schedulePublication(host: Host) {
   host.dirty = true;
@@ -310,6 +265,7 @@ function loadDocument(host: Host, text: string, draft?: string) {
   host.setReason(null);
   refreshOverlays(host);
   reportSelection(host);
+  if (host.draft && host.props.draft) draftSide.place(host, host.props.draft.at);
 }
 
 /**
@@ -320,6 +276,7 @@ function loadDocument(host: Host, text: string, draft?: string) {
 function reconcileCanonical(host: Host, text: string) {
   const { editor } = host;
   if (!editor || text === host.accepted) return;
+  if (host.draft) return draftSide.reconcile(host, text);
   let draft = host.rejected;
   if (host.dirty && host.baseline) {
     try {
@@ -492,6 +449,7 @@ export function LatticeVisualMarkdownEditor(props: VisualMarkdownEditorProps): J
     accepted: text,
     baseline: initial.baseline,
     publish: props.onChangeMarkdown,
+    draft: null,
     dirty: false,
     rejected: null,
     idleTimer: null,
@@ -509,7 +467,21 @@ export function LatticeVisualMarkdownEditor(props: VisualMarkdownEditorProps): J
   });
   const [chrome] = useState(() => createChrome(props));
   // Extensions are read once, when the editor is created; labels are fixed then.
-  const [extensions] = useState(() => editorExtensions(labels, ime, chrome, hostHistory(publishPending)));
+  const [extensions] = useState(() => editorExtensions(labels, ime, chrome, hostHistory(publishPending), draftLockExtension({
+    refused: (editor, kind) => hostOf<Host>(editor)?.props.draft?.onRefused(kind),
+    paste: (editor, pasted) => {
+      const served = hostOf<Host>(editor);
+      if (served) draftSide.paste(served, pasted);
+    },
+    enter: (editor, paragraph) => {
+      const served = hostOf<Host>(editor);
+      if (served) draftSide.enter(served, paragraph);
+    },
+    unwritten: (editor, doc) => {
+      const served = hostOf<Host>(editor);
+      return Boolean(served && draftSide.unwritten(served, doc));
+    },
+  })));
   const [reading] = useState(() => () => readingExtensions(labels, ime));
 
   // A large read-only document opens passive until the reader asks for the complete editor (R-PERF-1–3).
@@ -596,6 +568,12 @@ export function LatticeVisualMarkdownEditor(props: VisualMarkdownEditorProps): J
     if (current.pending !== "swap" && (text !== current.accepted || current.pending)) scheduleLoad(current, "canonical");
   }, [activePath, editor, text]);
 
+  // After the load effect, so a start reads the file just shown.
+  const drafting = Boolean(props.draft);
+  useEffect(() => {
+    queueMicrotask(() => draftSide.sync(host.current));
+  }, [activePath, drafting, editor]);
+
   useEffect(() => {
     onEligibilityChange?.(reason);
   }, [onEligibilityChange, reason]);
@@ -623,7 +601,7 @@ export function LatticeVisualMarkdownEditor(props: VisualMarkdownEditorProps): J
       const shown = current.path === activePath && current.pending == null && current.accepted === current.props.text;
       const landed = passive && "line" in revealRequest.target
         ? revealPassiveLine(layer, passive, revealRequest.target.line)
-        : shown && revealTarget(current, revealRequest.target);
+        : shown && revealTarget(current, sourceMapOf(current), revealRequest.target);
       if (!landed && performance.now() < deadline) {
         frame = requestAnimationFrame(attempt);
         return;

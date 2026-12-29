@@ -51,7 +51,10 @@ Lattice saves as you type. The status bar shows the line and column, whether the
 
 In the Mac app you can lock a file so that you can only write forward for a while.
 Choose **Timed drafting…** from the editor's **⋯** menu, the command palette (**⌘K**) or the **Edit** menu, pick 5 to 90 minutes or **No time limit**, and press **Start**.
-Writing begins at the caret, in any text file (`.tex`, `.md`, `.typ`, `.txt` and the rest); in a `.tex` file you can stay in the LaTeX Visual view, while the other Visual views and previews switch to the source until the session ends.
+Writing begins at the caret, in any text file (`.tex`, `.md`, `.typ`, `.txt` and the rest).
+In a Markdown file you can write straight into the preview or the Split view's page, and in a `.tex` file you can stay in the LaTeX Visual view; other visual views and previews, such as an HTML one, switch to the source until the session ends.
+In the Markdown page, typed Markdown such as `## ` or `- ` takes effect as it would in the source, and formatting, block dragging and typing shortcuts that rewrite text are off.
+The `/`, `[[` and `@` menus don't open there, and a table takes no new rows or line breaks.
 
 While it runs:
 

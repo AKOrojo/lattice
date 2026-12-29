@@ -124,6 +124,10 @@ pub(super) const MODULE: super::registry::Module = super::registry::Module {
         "gpui/crates/lattice-editor/src/draft.rs",
         "gpui/crates/lattice-gpui/src/editor_panel/draft_session.rs",
         "gpui/crates/lattice-gpui/src/editor_panel/draft_session",
+        "gpui/islands/markdown/draft.ts",
+        "src/editor/markdown/engine/draft-host.ts",
+        "src/editor/markdown/engine/draft-lock.ts",
+        "src/editor/markdown/engine/draft-publication.ts",
     ],
     run: |run, cx, steps, fixture| Box::pin(run.drafting(cx, steps, &fixture.root)),
 };

@@ -24,6 +24,7 @@ import { changedBlockRanges } from "../changed-ranges";
 import { zoomRange, zoomedPos } from "../list-zoom";
 import type { ChromeHost } from "./chrome-host";
 import { escapeRegExp } from "../../../../lib/escape-regexp";
+import { drafting } from "../draft-lock";
 
 type Match = { from: number; to: number };
 /**
@@ -371,14 +372,14 @@ export function FindBar({ editor, host }: { editor: Editor; host: ChromeHost }) 
                 close();
               } else if (event.key === "Enter") {
                 event.preventDefault();
-                replaceCurrent();
+                if (!drafting(editor.state)) replaceCurrent();
               }
             }}
           />
-          <IconButton size="compact" tooltip={false} label={t`Replace current match`} disabled={!total || !editor.isEditable} onClick={replaceCurrent}>
+          <IconButton size="compact" tooltip={false} label={t`Replace current match`} disabled={!total || !editor.isEditable || drafting(editor.state)} onClick={replaceCurrent}>
             <Replace aria-hidden="true" />
           </IconButton>
-          <IconButton size="compact" tooltip={false} label={t`Replace all matches`} disabled={!total || !editor.isEditable} onClick={replaceAll}>
+          <IconButton size="compact" tooltip={false} label={t`Replace all matches`} disabled={!total || !editor.isEditable || drafting(editor.state)} onClick={replaceAll}>
             <ReplaceAll aria-hidden="true" />
           </IconButton>
         </div>

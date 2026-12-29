@@ -205,6 +205,7 @@ impl DraftGate {
         &mut self,
         text: &str,
         replaced: &str,
+        join: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut Editor, Range<usize>, &mut Window, &mut Context<Editor>),
@@ -225,9 +226,11 @@ impl DraftGate {
         {
             return false;
         }
-        self.buffer.update(cx, |buffer, _| {
-            buffer.finalize_last_transaction();
-        });
+        if !join {
+            self.buffer.update(cx, |buffer, _| {
+                buffer.finalize_last_transaction();
+            });
+        }
         self.place_caret(point, window, cx);
         let at = range.clone();
         let kept = self.write(range, window, cx, |editor, window, cx| {

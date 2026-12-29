@@ -342,7 +342,8 @@ here, with the requirement it rests on.
 - **Whitespace at a block's end (R-ELIG-2).** Spaces or tabs typed at the end
   of a paragraph or heading have no Markdown form, since a parser drops them.
   They are not written, rather than escaped as `&#x20;`, and they alone do
-  not count as an edit. The space after an accepted citation (R-FMT-17)
+  not count as an edit. A line break ending the block is the same, except one
+  written as `<br>`. The space after an accepted citation (R-FMT-17)
   therefore reaches the file with the next character typed after it.
 - **Underline and highlight (R-INL-1, R-FMT-1, §13.3).** Underline is written
   `<u>…</u>`, the one HTML form Markdown readers agree on; highlight is

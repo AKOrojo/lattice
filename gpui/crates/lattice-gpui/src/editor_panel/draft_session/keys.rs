@@ -9,7 +9,7 @@ use super::{EditorPanel, NOTICE, State};
 use crate::editor_panel::latex_input;
 
 #[derive(Clone, Copy)]
-pub(super) enum Refused {
+pub(crate) enum Refused {
     Delete,
     Cut,
     Undo,
@@ -166,7 +166,7 @@ impl EditorPanel {
         }
     }
 
-    /// Say in the status bar why a key did nothing.
+    /// Say in the status bar why nothing happened.
     pub(super) fn say_refused(&mut self, refused: Refused, cx: &mut Context<Self>) {
         if let State::Running(running) = &mut self.draft_session.state {
             let fade = cx.spawn(async move |this, cx| {
