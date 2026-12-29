@@ -102,7 +102,7 @@ import type { PresenceCursor } from "../../../src/overleaf/overleaf-editor-exten
 import { NO_OVERLEAF, useOverleafChanges, type MarkdownOverleaf } from "./overleaf";
 import { openAnnotation, useAnnotationComposer, useAnnotations } from "./annotations";
 import { useProposalCard } from "./proposal";
-import { restoreViewportAround } from "../../../src/canvas/viewport-restore";
+import { useViewportLock } from "./viewport-lock";
 import {
   capturePreviewViewport, restorePreviewViewport, spliceMarkdownBody, useSettledPreviewText,
   type PreviewViewportSnapshot,
@@ -446,35 +446,7 @@ function Markdown() {
     host().post("md:caret", { line: row + lineOffset + 1, column });
   }, [lineOffset]);
   const onSelectionMarkdown = useCallback((text: string) => host().post("md:selection", { text }), []);
-  // Adding a block (Add block below and the like) keeps the reader's place:
-  // the block acted on stays where it was on screen for the next frames,
-  // as the canvas's `lockMarkdownPreviewViewport` holds it.
-  const viewportLock = useRef({ lock: 0, anchor: "" });
-  const onRequestViewportLock = useCallback((anchor: HTMLElement | null, anchorTop: number | null, revealed: HTMLElement | null) => {
-    const viewport = viewportRef.current;
-    if (!viewport) return;
-    const scrollTop = viewport.scrollTop;
-    const held = viewportLock.current;
-    const lock = held.lock + 1;
-    if (held.lock === 0) held.anchor = viewport.style.overflowAnchor;
-    held.lock = lock;
-    viewport.style.overflowAnchor = "none";
-    const restore = () => {
-      if (held.lock !== lock || !viewport.isConnected) return false;
-      restoreViewportAround(viewport, scrollTop, anchor, anchorTop, revealed);
-      return true;
-    };
-    restore();
-    queueMicrotask(restore);
-    window.requestAnimationFrame(() => {
-      if (!restore()) return;
-      window.requestAnimationFrame(() => {
-        if (!restore()) return;
-        held.lock = 0;
-        viewport.style.overflowAnchor = held.anchor;
-      });
-    });
-  }, []);
+  const onRequestViewportLock = useViewportLock(viewportRef);
   const onRevealHandled = useCallback((id: string) => {
     if (reveal?.id === id) dispatch({ type: "reveal", reveal: null });
   }, [reveal]);
