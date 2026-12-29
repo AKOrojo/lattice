@@ -1,0 +1,1 @@
+import"./ui-CrvDntgy.js";import{n as e,t}from"./bib-entry-dialog-DQ9dO_LT.js";e();export{t as BibEntryDialog};
