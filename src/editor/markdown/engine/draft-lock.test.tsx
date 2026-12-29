@@ -381,6 +381,34 @@ describe("where a draft starts, and what it writes there", () => {
     expect(written).toBe("Some sentence. more new\n");
   });
 
+  const spaceAfter = (mark: string) => (editor: Editor) => {
+    let end = 0;
+    editor.state.doc.descendants((node, pos) => { if (node.isText && node.text === mark) end = pos + node.nodeSize; });
+    editor.commands.setTextSelection(end);
+    editor.commands.insertContent(" ");
+    return editor.state.selection.from;
+  };
+
+  it("writes on its own item after a space, with another item below", async () => {
+    const written = await drafted("- foo\n- bar\n", spaceAfter("foo"), (page) => page.step(type("new")));
+    expect(written).toBe("- foo new\n- bar\n");
+  });
+
+  it("keeps the caret on the last item after a space, where Enter makes the next one", async () => {
+    const written = await drafted("- one\n- foo\n", spaceAfter("foo"), (page) => { page.step(enter); page.step(type("new")); });
+    expect(written).toBe("- one\n- foo\n- new\n");
+  });
+
+  it("starts a new paragraph from a line of spaces", async () => {
+    const written = await drafted("intro\n", (editor) => {
+      editor.commands.setTextSelection(endOfFirst(editor));
+      editor.commands.splitBlock();
+      editor.commands.insertContent(" ");
+      return editor.state.selection.from;
+    }, (page) => page.step(type("new")));
+    expect(written).toBe("intro\n\nnew\n");
+  });
+
   it.each(["## ", "- ", "---"])("keeps writing at %s once it is published, with text below", async (mark) => {
     const page = run(null, "intro\n\nafter\n");
     await page.settle();

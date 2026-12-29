@@ -8,7 +8,7 @@ import type { Node as PmNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import type { VisualMarkdownEditorProps } from "../visual-editor-props";
 import { CANONICAL } from "./canonical-meta";
-import { afterChild, blockAbove, caretOffset, caretPlace, emptyLine } from "./draft-caret";
+import { afterChild, blockAbove, caretPlace, emptyLine, spacesOnly } from "./draft-caret";
 import { draftKey, inTable, lineBefore, lineIsEmpty, lockDraft, showsSame, withoutEmptyLine } from "./draft-lock";
 import { addAt, asMarkdown, atPoint, draftChange, draftMarkdown, draftPosition, type DraftPoint, type DraftWrite } from "./draft-publication";
 import { adoptNodes, openMarkdown, type MarkdownBaseline } from "./markdown-document";
@@ -40,6 +40,9 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
   function place(host: Host, at: number) {
     const { editor } = host;
     if (!editor || editor.isDestroyed || !host.baseline) return;
+    // A line of spaces is an empty one to the file; show it as one.
+    const spaces = editor.state.selection.empty ? spacesOnly(editor.state.doc, editor.state.selection.from) : null;
+    if (spaces) editor.view.dispatch(editor.state.tr.delete(spaces.from, spaces.to).setMeta(CANONICAL, true).setMeta("addToHistory", false));
     const { state } = editor;
     const pos = draftPosition(state.doc, around.sourceMap(host), at);
     const transaction = state.tr.setMeta(CANONICAL, true).setMeta("addToHistory", false);
@@ -49,11 +52,12 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     // What the file holds, and where in it the writing point is, when the caret's line is not in it.
     let written: { doc: PmNode; pos: number } | null = null;
     const onEmpty = empty && lineIsEmpty(state.doc, from);
-    const line = empty && map ? emptyLine(state.doc, map, from) : null;
-    // The file holds the caret's empty line: a list item, quote line, heading, cell or code block.
-    const held = line?.at === at || (onEmpty && map != null && inTable(state.doc, from) && caretOffset(state.doc, map, from) === at);
-    const stripped = onEmpty && !held && (lineBefore(state.doc, from) === pos || (map && caretOffset(state.doc, map, from) === at))
-      ? withoutEmptyLine(state.doc, from) : null;
+    const here = empty && map ? caretPlace(state.doc, map, from) : null;
+    const mine = here?.at === at;
+    // The caret already stands at the point: on a line with words, or an empty one
+    // the file holds (a list item, quote line, heading, cell or code block).
+    const held = mine && (!onEmpty || inTable(state.doc, from) || emptyLine(state.doc, map!, from) != null);
+    const stripped = onEmpty && !held && (mine || lineBefore(state.doc, from) === pos) ? withoutEmptyLine(state.doc, from) : null;
     if (held) {
       caret = from;
       written = { doc: state.doc, pos: from };
@@ -76,8 +80,7 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     transaction.setSelection(TextSelection.create(transaction.doc, caret));
     editor.view.dispatch(lockDraft(transaction, caret).scrollIntoView());
     // Only where the draft starts: a marker the writer types later is completed by their own typing.
-    const here = empty && map && (held || !written) ? caretPlace(state.doc, map, from) : null;
-    const lead = host.draft ? host.draft.lead : here?.at === at ? here.lead : undefined;
+    const lead = host.draft ? host.draft.lead : mine && !stripped ? here!.lead : undefined;
     host.draft = { at, lead, ...(written ?? { doc: editor.state.doc, pos }) };
   }
 
