@@ -668,7 +668,7 @@ pub fn page_insertion<'a>(
         .filter(|(_, units)| *units == at)?
         .0;
     let before = base[..end].strip_suffix(replaced)?;
-    let written = source.strip_prefix(before)?.strip_suffix(&base[end..])?;
+    let written = source.strip_prefix(before)?;
     let mut replaced = replaced.chars();
     match (replaced.next(), replaced.next()) {
         (None, _) => Some(written),

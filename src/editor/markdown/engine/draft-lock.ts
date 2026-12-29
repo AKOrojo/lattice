@@ -285,7 +285,7 @@ export function draftLockExtension(options: DraftLockOptions) {
         },
         filterTransaction(transaction, state: EditorState) {
           const lock = draftKey.getState(state);
-          if (!lock || !transaction.docChanged || transaction.getMeta(CANONICAL)) return true;
+          if (!lock || lock || transaction.getMeta(CANONICAL)) return true;
           // Once chosen, a composed word is written: only the input method itself may still change it.
           const from = transaction.getMeta("composition") !== undefined || transaction.getMeta(REPLACES) ? lock.from : lock.pos;
           const added = insertionAt(state.doc, transaction.doc, from, lock.pos);
