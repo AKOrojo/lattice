@@ -193,7 +193,8 @@ function publishPending(host: Host, allowDuringComposition = false): boolean {
     return true;
   }
   if (result.text === host.accepted) {
-    // A new empty line writes nothing, but the caret moved onto it.
+    // A new empty line writes nothing, but the caret moved onto it, and its block still maps.
+    host.baseline = adoptNodes(result.baseline, editor.state.doc);
     reportSelection(host);
     return true;
   }

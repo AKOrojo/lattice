@@ -355,7 +355,8 @@ describe("where a draft starts, and what it writes there", () => {
 
   const emptyBlock = (name: string) => (editor: Editor) => {
     let inside = 0;
-    editor.state.doc.descendants((node, pos) => { if (!inside && node.type.name === name && !node.content.size) inside = pos + 1; });
+    // A cell always holds a paragraph, one deeper.
+    editor.state.doc.descendants((node, pos) => { if (!inside && node.type.name === name && !node.textContent) inside = pos + (name === "tableCell" ? 2 : 1); });
     return inside;
   };
 
@@ -364,8 +365,20 @@ describe("where a draft starts, and what it writes there", () => {
     ["heading", "#\n\nafter\n", "# new\n\nafter\n"],
     ["codeBlock", "intro\n\n```py\n```\n", "intro\n\n```py\nnew\n```\n"],
     ["tableCell", "| a | b |\n| --- | --- |\n| c |  |\n", "| a | b |\n| --- | --- |\n| c | new |\n"],
+    ["tableCell", "| a    | b    |\n| :--- | ---- |\n| c    |      |\n", "| a    | b    |\n| :--- | ---- |\n| c    | new     |\n"],
+    ["tableCell", "|a|b|\n|---|---|\n|c||\n", "|a|b|\n|---|---|\n|c|new|\n"],
+    ["paragraph", "-   one\n-\n-   two\n", "-   one\n- new\n-   two\n"],
   ])("writes inside an empty %s", async (name, document, expected) => {
     expect(await drafted(document, emptyBlock(name), (page) => page.step(type("new")))).toBe(expected);
+  });
+
+  it("writes after the space a sentence ends with, once that is published", async () => {
+    const written = await drafted("Some sentence.\n", (editor) => {
+      editor.commands.setTextSelection(endOfFirst(editor));
+      editor.commands.insertContent(" more ");
+      return editor.state.selection.from;
+    }, (page) => page.step(type("new")));
+    expect(written).toBe("Some sentence. more new\n");
   });
 
   it.each(["## ", "- ", "---"])("keeps writing at %s once it is published, with text below", async (mark) => {

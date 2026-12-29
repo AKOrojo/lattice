@@ -8,8 +8,8 @@
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Transform } from "@tiptap/pm/transform";
 import { inTable, lineBefore, lineIsEmpty } from "./draft-lock";
-import { serializeMarkdown } from "./markdown-document";
-import type { SourceMap } from "./source-map";
+import { adoptNodes, serializeMarkdown } from "./markdown-document";
+import { SourceMap } from "./source-map";
 
 /** Closing syntax that may follow a line's last character. */
 const CLOSING = /^(?:\*|_|~~|==|\+\+|`|\$|\]\((?:[^()\n]|\([^()\n]*\))*\)|\]\[[^\]\n]*\]|\]|<\/[A-Za-z][\w-]*>|>|[ \t]+#+(?=[ \t]*(?:\r?\n|$)))+(?=[ \t]*(?:\||\r?\n|$))/;
@@ -37,13 +37,15 @@ function offsetAt(map: SourceMap, pos: number): number | null {
   return start + at[1];
 }
 
+/** Where words would go in the file, and what has to precede them there. */
+export type Place = { at: number; lead: string };
+
 /**
- * Where words typed on the empty textblock at `head` go, as the serializer
- * would write them: an offset of the file, and what has to precede them there
- * (the space after a bare marker). Null where the file holds no such line, so
- * it is written like any new one.
+ * The place for words typed on the empty textblock at `head`, as the serializer
+ * would write them (the space after a bare marker). Null where the file holds
+ * no such line, so it is written like any new one.
  */
-export function emptyLine(doc: PmNode, map: SourceMap, head: number): { at: number; lead: string } | null {
+export function emptyLine(doc: PmNode, map: SourceMap, head: number): Place | null {
   const $head = doc.resolve(head);
   if (!$head.parent.isTextblock || $head.parent.content.size) return null;
   // A blank line of the source is not a node: an empty paragraph at the top level is the page's own.
@@ -57,10 +59,53 @@ export function emptyLine(doc: PmNode, map: SourceMap, head: number): { at: numb
   const held = source(map);
   const mark = written.indexOf("\uE000");
   const at = held.length - (written.length - mark - 1);
-  if (mark < 0 || at < 0 || at > mark || !held.endsWith(written.slice(mark + 1)) || !written.startsWith(held.slice(0, at))) return null;
+  // A list the serializer would restyle (hand-indented, say) is read from the file instead.
+  if (mark < 0 || at < 0 || at > mark || !held.endsWith(written.slice(mark + 1)) || !written.startsWith(held.slice(0, at))) return bareItem(doc, map, head);
   const lead = written.slice(at, mark).replace(/\r\n/g, "\n");
   // A new line in `lead` is a line the file lacks, except inside a code block's own fences.
   return lead.includes("\n") && !$head.parent.type.spec.code ? null : { at, lead };
+}
+
+/** A list marker with nothing after it. */
+const BARE = /^[ \t>]*(?:[-*+]|\d+[.)])(?:[ \t]+\[[ xX]\])?[ \t]*$/;
+
+/** An empty list item's own line: the bare marker after the words above, one further on for each empty item between. */
+function bareItem(doc: PmNode, map: SourceMap, head: number): Place | null {
+  const $head = doc.resolve(head);
+  if ($head.depth < 2 || !/item$/i.test($head.node(-1).type.name) || $head.index(-1)) return null;
+  let skip = 0;
+  let above = lineBefore(doc, head);
+  while (above != null && !doc.resolve(above).parent.content.size) {
+    skip += 1;
+    above = lineBefore(doc, above);
+  }
+  const from = above == null ? 0 : offsetAt(map, above);
+  if (from == null) return null;
+  const text = source(map);
+  let start = above == null ? 0 : text.indexOf("\n", from) + 1;
+  if (above != null && !start) return null;
+  for (const raw of text.slice(start).split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    if (BARE.test(line)) {
+      if (!skip) return { at: start + line.length, lead: /[ \t]$/.test(line) ? "" : " " };
+      skip -= 1;
+    } else if (line.trim()) {
+      return null;
+    }
+    start += raw.length + 1;
+  }
+  return null;
+}
+
+/** A line's trailing space is not in the file: place the line without it, and give the space back. */
+function beforeSpace(doc: PmNode, map: SourceMap, end: number): Place | null {
+  const $end = doc.resolve(end);
+  if (!$end.parent.isTextblock || $end.parent.type.spec.code || end !== $end.end()) return null;
+  const spaces = /[ \t]+$/.exec($end.nodeBefore?.text ?? "")?.[0];
+  if (!spaces) return null;
+  const trimmed = new Transform(doc).delete(end - spaces.length, end).doc;
+  const place = caretPlace(trimmed, new SourceMap(trimmed, adoptNodes(map.baseline, trimmed), map.text), end - spaces.length);
+  return place && { at: place.at, lead: spaces };
 }
 
 /** The position after the top-level child `child`. */
@@ -70,29 +115,39 @@ export function afterChild(doc: PmNode, child: number): number {
   return after;
 }
 
-export function caretOffset(doc: PmNode, map: SourceMap, head: number): number | null {
+export function caretPlace(doc: PmNode, map: SourceMap, head: number): Place | null {
   const empty = emptyLine(doc, map, head);
-  if (empty) return empty.at;
+  if (empty) return empty;
+  const plain = (at: number | null) => (at == null ? null : { at, lead: "" });
   let pos = head;
   if (lineIsEmpty(doc, head)) {
     const $head = doc.resolve(head);
     const above = $head.depth === 1 && !$head.parent.content.size ? blockAbove(doc, map, (child) => child < $head.index(0)) : null;
-    if (above) return above.end;
+    if (above) return plain(above.end);
     // An empty cell of a padded table has its own place; the line above it is another cell.
     const cell = inTable(doc, head) ? offsetAt(map, head) : null;
-    if (cell != null) return cell;
+    if (cell != null) return plain(cell);
     // A new line inside a list or quote, or after a hard break: the end of the line above stands for it.
     const before = lineBefore(doc, head);
-    if (before == null) return offsetAt(map, head);
+    if (before == null) return plain(offsetAt(map, head));
     pos = before;
   }
   const offset = offsetAt(map, pos);
   const $pos = doc.resolve(pos);
-  if (offset == null || !$pos.parent.isTextblock || $pos.pos !== $pos.end()) return offset;
+  if (offset == null) {
+    const place = beforeSpace(doc, map, pos);
+    // Seen from the line below, the space is behind the point already.
+    return place && (pos === head ? place : plain(place.at));
+  }
+  if (!$pos.parent.isTextblock || $pos.pos !== $pos.end()) return plain(offset);
   const rest = source(map).slice(offset);
   // Past the closing fence only from the line below: at the code's end the caret is still inside it.
   const closing = ($pos.parent.type.spec.code ? (pos === head ? null : FENCE) : CLOSING)?.exec(rest);
-  return offset + (closing?.[0].length ?? 0);
+  return plain(offset + (closing?.[0].length ?? 0));
+}
+
+export function caretOffset(doc: PmNode, map: SourceMap, head: number): number | null {
+  return caretPlace(doc, map, head)?.at ?? null;
 }
 
 /** The same place as the (row, column) the host is told. */

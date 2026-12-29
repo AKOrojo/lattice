@@ -8,7 +8,7 @@ import type { Node as PmNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import type { VisualMarkdownEditorProps } from "../visual-editor-props";
 import { CANONICAL } from "./canonical-meta";
-import { afterChild, blockAbove, caretOffset, emptyLine } from "./draft-caret";
+import { afterChild, blockAbove, caretOffset, caretPlace, emptyLine } from "./draft-caret";
 import { draftKey, inTable, lineBefore, lineIsEmpty, lockDraft, showsSame, withoutEmptyLine } from "./draft-lock";
 import { addAt, asMarkdown, atPoint, draftChange, draftMarkdown, draftPosition, type DraftPoint, type DraftWrite } from "./draft-publication";
 import { adoptNodes, openMarkdown, type MarkdownBaseline } from "./markdown-document";
@@ -76,7 +76,8 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     transaction.setSelection(TextSelection.create(transaction.doc, caret));
     editor.view.dispatch(lockDraft(transaction, caret).scrollIntoView());
     // Only where the draft starts: a marker the writer types later is completed by their own typing.
-    const lead = host.draft ? host.draft.lead : held ? line?.lead : undefined;
+    const here = empty && map && (held || !written) ? caretPlace(state.doc, map, from) : null;
+    const lead = host.draft ? host.draft.lead : here?.at === at ? here.lead : undefined;
     host.draft = { at, lead, ...(written ?? { doc: editor.state.doc, pos }) };
   }
 
