@@ -44,10 +44,12 @@ mod drafting;
 mod paper_quotes;
 mod paper_reading;
 mod print;
+mod review_cards;
 mod saved_images;
 
 pub use drafting::PageDraft;
 pub use paper_reading::{PaperNoteIdentity, PaperPdfIdentity, PaperReading};
+use review_cards::suggestion_decided;
 
 /// A drafting page's claim about its edit, for the panel to check.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +103,13 @@ pub enum MarkdownEvent {
     /// A suggestion's card: accept or reject Overleaf's tracked change.
     OverleafAccept(String),
     OverleafReject(String),
+    /// The card of the writer's own tracked changes: accept or reject these,
+    /// numbered as `version` of them was sent.
+    ReviewChanges {
+        version: u64,
+        indices: Vec<usize>,
+        accept: bool,
+    },
     /// An annotation's pin was pressed: open the note.
     OpenAnnotation(String),
     /// The page's note form saved a note on the file: add it, then answer
@@ -217,19 +226,6 @@ fn changed_pages(
 
 fn is_tex(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".tex")
-}
-
-/// The name `import_clipboard_image` is given (`clipboardImageFileName`).
-fn image_file_name(mime: &str, now: chrono::DateTime<chrono::Utc>) -> String {
-    let stamp = now.format("%Y-%m-%dT%H-%M-%S");
-    let extension = if mime.contains("jpg") || mime.contains("jpeg") {
-        "jpg"
-    } else if mime.contains("webp") {
-        "webp"
-    } else {
-        "png"
-    };
-    format!("clipboard-{stamp}.{extension}")
 }
 
 /// A file's modification time in milliseconds, so WebKit asks again after
@@ -504,12 +500,8 @@ impl StructuredDocument {
                     cx,
                 );
             }
-            "md:overleaf-accept" => match text(payload, "id") {
-                Some(id) => MarkdownEvent::OverleafAccept(id),
-                None => return,
-            },
-            "md:overleaf-reject" => match text(payload, "id") {
-                Some(id) => MarkdownEvent::OverleafReject(id),
+            "md:overleaf-accept" | "md:overleaf-reject" => match text(payload, "id") {
+                Some(id) => suggestion_decided(id, kind == "md:overleaf-accept"),
                 None => return,
             },
             "md:draft-composing" => return self.page_composes(payload),
@@ -814,29 +806,6 @@ mod tests {
         assert_eq!(
             changed(&["node_modules/x/README.md", ".github/a.md", "notes/b.md"]),
             Some(Some(vec!["notes/b.md".into()]))
-        );
-    }
-
-    #[test]
-    fn a_pasted_image_is_named_as_the_tauri_app_names_it() {
-        let now = chrono::DateTime::parse_from_rfc3339("2026-11-13T08:09:10.123Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
-        assert_eq!(
-            image_file_name("image/png", now),
-            "clipboard-2026-11-13T08-09-10.png"
-        );
-        assert_eq!(
-            image_file_name("image/jpeg", now),
-            "clipboard-2026-11-13T08-09-10.jpg"
-        );
-        assert_eq!(
-            image_file_name("image/webp", now),
-            "clipboard-2026-11-13T08-09-10.webp"
-        );
-        assert_eq!(
-            image_file_name("", now),
-            "clipboard-2026-11-13T08-09-10.png"
         );
     }
 }
