@@ -341,6 +341,8 @@ impl EditorPanel {
     }
 
     /// The words the draft that just ended counted, while its card is up.
+    // Only the macOS journeys call it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn drafted_words(&self) -> Option<usize> {
         match self.draft_session.state {
             State::Ended { words, .. } => Some(words),
@@ -349,6 +351,8 @@ impl EditorPanel {
     }
 
     /// End the draft, unlock the file and give back what was written.
+    // Only the macOS journeys call it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn finish_draft(
         &mut self,
         window: &mut Window,
