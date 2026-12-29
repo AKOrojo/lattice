@@ -34,7 +34,7 @@
  * LICENSE) turns on nothing. A change to ci.yml turns on all of ci.yml's
  * jobs, one to gpui.yml all of gpui.yml's, and one to .github/actions/
  * everything. A change to what picks the jobs, the local stages and the
- * trailer's cover (CI_CONTROL: this file, ci-compile-inputs.mjs, ci-local.mjs,
+ * trailer's cover (CI_CONTROL: this file, ci-event.mjs, ci-compile-inputs.mjs, ci-local.mjs,
  * ci-local-select.mjs, gpui-e2e-modules.mjs and the Windows and Linux e2e tiers) runs their unit
  * tests and the lint and build job when nothing else but their tests and
  * documentation changed (selectorOnly): what can go wrong there is a wrong
@@ -90,6 +90,7 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compileIncludes, compileReads, gpuiIncludes, SLIDE_RUNTIME_INPUTS } from "./ci-compile-inputs.mjs";
+import { PLATFORMS, eventKind, reviewRun, trailerHonoured, wantsFull, webkitSkip } from "./ci-event.mjs";
 import { coveredJobs, macosNeeds, parseTrailer, resolveCover } from "./ci-local-select.mjs";
 import { changedFiles, rustIncludes } from "./gate-changed.mjs";
 import { isMain } from "./lib/util.mjs";
@@ -101,6 +102,8 @@ import { windowsE2e } from "./windows-e2e-tier.mjs";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
 
+export { PLATFORMS, eventKind, trailerHonoured, wantsFull, webkitSkip };
+
 export const JOBS = ["vitest", "lint-build", "perf-bench", "rust", "gpui", "literature-worker", "open-slide-runtime", "research-env", "synara-pin"];
 const CI_JOBS = JOBS.filter((job) => job !== "gpui");
 // What decides which jobs run and which a CI-local trailer may skip. A
@@ -109,7 +112,7 @@ const CI_JOBS = JOBS.filter((job) => job !== "gpui");
 // (selectorOnly). A diff that edits these lists themselves runs everything
 // (github), so a change never widens the rule that judges it.
 export const CI_CONTROL_TESTS = ["scripts/ci-compile-inputs.test.mjs", "scripts/ci-local-mode.test.mjs", "scripts/ci-local-select.test.mjs", "scripts/ci-local.test.mjs", "scripts/ci-tier.test.mjs", "scripts/gpui-actions-e2e.test.mjs", "scripts/gpui-e2e-light.test.mjs", "scripts/gpui-e2e-modules.test.mjs", "scripts/gpui-e2e-verdict.test.mjs", "scripts/gpui-main-baseline-agent.test.mjs", "scripts/gpui-main-baseline.test.mjs", "scripts/gpui-nightly.test.mjs", "scripts/linux-gpui-e2e-tier.test.mjs", "scripts/windows-e2e-tier.test.mjs"];
-export const CI_CONTROL = new Set(["scripts/ci-tier.mjs", "scripts/ci-compile-inputs.mjs", "scripts/ci-local-select.mjs", "scripts/gpui-e2e-modules.mjs", "scripts/gpui-actions-e2e.mjs", "scripts/ci-local.mjs", "scripts/windows-e2e-tier.mjs", "scripts/linux-gpui-e2e-tier.mjs"]);
+export const CI_CONTROL = new Set(["scripts/ci-tier.mjs", "scripts/ci-event.mjs", "scripts/ci-compile-inputs.mjs", "scripts/ci-local-select.mjs", "scripts/gpui-e2e-modules.mjs", "scripts/gpui-actions-e2e.mjs", "scripts/ci-local.mjs", "scripts/windows-e2e-tier.mjs", "scripts/linux-gpui-e2e-tier.mjs"]);
 
 // What `pnpm build` reads besides the sources tsc already checked: a change
 // to any of them can move the bundle the budgets measure.
@@ -328,33 +331,6 @@ export function localMacosPass(message, tree) {
   return Boolean(cover && tree.startsWith(cover.tree));
 }
 
-/**
- * Whether a CI-local trailer may stand for macOS jobs in this run. Never on a
- * tag, which checks the release for real, nor in a full run, nor on a push to
- * main, which builds to save the compile cache: those run the hosted macOS
- * jobs whatever the message carries.
- */
-export function trailerHonoured({ full, ref, mainPush = false }) {
-  return !full && !mainPush && !ref.startsWith("refs/tags/");
-}
-
-/**
- * Whether the macOS WebKit benchmark is skipped. A tag's run and a full run
- * always run it; anything else skips it unless the change touches its tooling (or the
- * trailer does not cover it). A push to main is not special here: it builds to
- * save caches and has no business measuring the frozen classic app.
- */
-export function webkitSkip({ full, ref, cover, covered, needsWebkit }) {
-  return trailerHonoured({ full, ref }) && (cover ? covered : !needsWebkit);
-}
-
-export const PLATFORMS = ["macos", "linux", "windows"];
-
-/** Whether the head commit or the branch's open pull request asks for every job. */
-export function wantsFull(message, labels = []) {
-  return /^CI:\s*full\s*$/im.test(message) || labels.includes("ci:full");
-}
-
 function pullRequestLabels(branch) {
   const repository = process.env.GITHUB_REPOSITORY;
   if (!repository || !branch || !process.env.GH_TOKEN) return [];
@@ -366,18 +342,6 @@ function pullRequestLabels(branch) {
     console.log(`ci-tier: could not read the branch's pull request labels (${error.message.split("\n")[0]}); going on without them`);
     return [];
   }
-}
-
-/**
- * What a workflow event asks of the tier, from the event name, the ref and the
- * pull request's draft flag: `draft` runs nothing, `main` is a push to main
- * (every build and unit test, no e2e), `pull` is a ready pull request;
- * GPUI's Linux job stays off both, and anything else is a tag or a dispatch.
- */
-export function eventKind({ event, ref, draft = false }) {
-  if (event === "pull_request") return draft ? "draft" : "pull";
-  if (event === "push" && ref === "refs/heads/main") return "main";
-  return "other";
 }
 
 /** The pull request's event payload (labels and draft flag), `{}` anywhere else. */
@@ -415,6 +379,7 @@ function github() {
   let reason = null;
   const platform = process.env.INPUT_PLATFORM || "all";
   if (platform !== "all" && !PLATFORMS.includes(platform)) throw new Error(`ci-tier: unknown platform ${platform}`);
+  const review = reviewRun({ event, ref, message, env: process.env });
   if (ref.startsWith("refs/tags/")) reason = "a tag";
   else if (platform !== "all") reason = `a dispatch for ${platform} alone`;
   else if (event === "workflow_dispatch" && process.env.INPUT_FULL === "true") reason = "a dispatch with full";
@@ -441,7 +406,7 @@ function github() {
   // Main's runs save the compile caches, so they build and unit-test the
   // Rust and GPUI jobs whatever the merge touched.
   if (mainPush) tier.jobs.rust = tier.jobs.gpui = true;
-  const named = trailerHonoured({ full: tier.full, ref, mainPush }) && localMacosPass(message, git("rev-parse", "HEAD^{tree}")) ? parseTrailer(message) : null;
+  const named = trailerHonoured({ full: tier.full, ref, mainPush, review }) && localMacosPass(message, git("rev-parse", "HEAD^{tree}")) ? parseTrailer(message) : null;
   // A docs-only pass checked the text files since its gate; the gate's own
   // cover has to cover everything else the branch changes.
   const { cover, docsFiles, reason: docsRefused } = resolveCover(named, { cwd: repo });
@@ -469,6 +434,7 @@ function github() {
         ]
       : []),
     "",
+    ...(review ? ["Review run: compile, lint and unit tests only. No e2e scenario, launch smoke or parity report runs, so none of them has passed.", ""] : []),
     "| jobs | run | first inputs |",
     "| --- | --- | --- |",
     ...(tier.vitestFiles.length ? [`Vitest runs only these tests (those that name a changed file, or the CI-selection scripts' own): ${tier.vitestFiles.join(", ")}.`, ""] : []),
@@ -477,9 +443,9 @@ function github() {
     ...(tier.jobs.gpui
       ? [
           "",
-          `GPUI Windows e2e: ${windows.e2e === "full" ? "the whole scenario" : "the smoke flow"} (${windows.why.join("; ")}).`,
-          ...(kind === "other" ? [`GPUI Linux e2e: ${linux.e2e === "full" ? "the whole scenario" : "the smoke flow"} (${linux.why.join("; ")}).`] : ["GPUI Linux job: not run on a pull request or a push to main."]),
-          `GPUI macOS e2e: ${mainPush ? "none, a push to main builds and unit-tests only" : macosOnly === "" ? "the whole scenario" : `the smoke flow${macosOnly === "smoke" ? " alone" : ` and ${macosOnly}`}`}.`,
+          `GPUI Windows e2e: ${review ? "none, a review run" : `${windows.e2e === "full" ? "the whole scenario" : "the smoke flow"} (${windows.why.join("; ")})`}.`,
+          ...(kind === "other" ? [`GPUI Linux e2e: ${review ? "none, a review run" : `${linux.e2e === "full" ? "the whole scenario" : "the smoke flow"} (${linux.why.join("; ")})`}.`] : ["GPUI Linux job: not run on a pull request or a push to main."]),
+          `GPUI macOS e2e: ${review ? "none, a review run" : mainPush ? "none, a push to main builds and unit-tests only" : macosOnly === "" ? "the whole scenario" : `the smoke flow${macosOnly === "smoke" ? " alone" : ` and ${macosOnly}`}`}.`,
         ]
       : []),
   ];
@@ -499,7 +465,8 @@ function github() {
     "macos-e2e-only": macosOnly,
     // A push to main only builds and unit-tests: the Mac mini's nightly run
     // has the whole scenario.
-    e2e: !mainPush,
+    e2e: !mainPush && !review,
+    review,
     "gpui-linux": kind === "other",
     full: tier.full,
     ...Object.fromEntries(PLATFORMS.map((name) => [name, platform === "all" || platform === name])),
@@ -526,6 +493,7 @@ function idle() {
     "linux-e2e": "smoke",
     "macos-e2e-only": "smoke",
     e2e: false,
+    review: false,
     "gpui-linux": false,
     full: false,
     ...Object.fromEntries(PLATFORMS.map((name) => [name, true])),
