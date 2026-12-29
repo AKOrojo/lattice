@@ -12,6 +12,8 @@
 //! what each adds at the writing point (`crate::completion`), and the editor is
 //! unlocked for the accept and checked the same way.
 
+mod page_edit;
+
 use std::{
     collections::HashMap,
     ops::Range,
@@ -19,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use editor::{Editor, EditorSettings, SelectionEffects, actions::ConfirmCompletion};
+use editor::{Editor, EditorSettings, MultiBufferOffset, SelectionEffects, actions::ConfirmCompletion};
 use gpui::{
     App, BorrowAppContext as _, Bounds, Context, DispatchPhase, ElementInputHandler, Entity,
     EntityId, EntityInputHandler, FocusHandle, Global, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -269,6 +271,44 @@ impl DraftGate {
             .take_while(|c| matches!(c, ' ' | '\t'))
             .collect();
         self.insert(&format!("\n{indent}"), window, cx);
+    }
+
+    /// A visual page's edit, `next` made against `base`: written when it only
+    /// adds at the writing point, else refused.
+    pub fn page_edit(
+        &mut self,
+        base: &str,
+        next: &str,
+        join: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.buffer.read(cx).text() != base {
+            return false;
+        }
+        let point = self.point(cx);
+        let last = self.written.chars().last();
+        let Some((replaced, text)) = page_edit::page_insertion(base, next, point, last) else {
+            return false;
+        };
+        let swapped = !replaced.is_empty();
+        if !join {
+            self.buffer.update(cx, |buffer, _| {
+                buffer.finalize_last_transaction();
+            });
+        }
+        let range = MultiBufferOffset(replaced.start)..MultiBufferOffset(replaced.end);
+        let kept = self.write(replaced, window, cx, |editor, _, cx| {
+            editor.edit([(range, text)], cx)
+        });
+        if kept {
+            if swapped {
+                self.written.pop();
+            }
+            self.written.push_str(text);
+            self.return_to_point(window, cx);
+        }
+        kept
     }
 
     /// Text from somewhere other than the input method: a paste or Enter.

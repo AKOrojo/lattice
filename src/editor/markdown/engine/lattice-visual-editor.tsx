@@ -44,6 +44,9 @@ import { TableControls } from "./views/table-controls";
 import { EngineChrome, EngineFindBar, createChrome } from "./chrome/engine-chrome";
 import { watchPointerHold, type PointerHold } from "../../../lib/pointer-hold";
 import { CANONICAL } from "./canonical-meta";
+import { draftHost } from "./draft-host";
+import { draftLockExtension } from "./draft-lock";
+import type { DraftPoint } from "./draft-publication";
 import { replaceDocument } from "./replace-document";
 import "./lattice-visual-editor.css";
 import "./lattice-visual-blocks.css";
@@ -69,6 +72,8 @@ type Host = {
   baseline: MarkdownBaseline | null;
   /** The publisher bound to `path`, kept so a path switch still publishes to the old file. */
   publish: (next: string, expected: string) => boolean;
+  /** The running draft's writing point; null outside one. */
+  draft: DraftPoint | null;
   /** An edit is waiting for its debounced publication. */
   dirty: boolean;
   /** A publication the host rejected, kept until canonical text arrives to rebase onto. */
@@ -175,6 +180,7 @@ function publishPending(host: Host, allowDuringComposition = false): boolean {
   const { editor } = host;
   if (!host.dirty || !editor || editor.isDestroyed || !host.baseline) return true;
   if (host.composing && !allowDuringComposition) return false;
+  if (host.draft) return draftSide.publish(host);
   host.dirty = false;
   let result: ReturnType<typeof serializeMarkdown>;
   try {
@@ -197,6 +203,17 @@ function publishPending(host: Host, allowDuringComposition = false): boolean {
   host.rejected = result.text;
   return false;
 }
+
+/** The draft's side of the editor (draft-host.ts). */
+const draftSide = draftHost<Host>({
+  load: (host, text) => loadDocument(host, text),
+  sourceMap: (host) => sourceMapOf(host),
+  flush: (host) => publishPending(host, true),
+  published: (host) => {
+    refreshOverlays(host);
+    reportSelection(host);
+  },
+});
 
 function schedulePublication(host: Host) {
   host.dirty = true;
@@ -241,6 +258,7 @@ function loadDocument(host: Host, text: string, draft?: string) {
   host.setReason(null);
   refreshOverlays(host);
   reportSelection(host);
+  if (host.draft && host.props.draft) draftSide.place(host, host.props.draft.at);
 }
 
 /**
@@ -251,6 +269,7 @@ function loadDocument(host: Host, text: string, draft?: string) {
 function reconcileCanonical(host: Host, text: string) {
   const { editor } = host;
   if (!editor || text === host.accepted) return;
+  if (host.draft) return draftSide.reconcile(host, text);
   let draft = host.rejected;
   if (host.dirty && host.baseline) {
     try {
@@ -423,6 +442,7 @@ export function LatticeVisualMarkdownEditor(props: VisualMarkdownEditorProps): J
     accepted: text,
     baseline: initial.baseline,
     publish: props.onChangeMarkdown,
+    draft: null,
     dirty: false,
     rejected: null,
     idleTimer: null,
@@ -440,7 +460,13 @@ export function LatticeVisualMarkdownEditor(props: VisualMarkdownEditorProps): J
   });
   const [chrome] = useState(() => createChrome(props));
   // Extensions are read once, when the editor is created; labels are fixed then.
-  const [extensions] = useState(() => editorExtensions(labels, ime, chrome, hostHistory(publishPending)));
+  const [extensions] = useState(() => editorExtensions(labels, ime, chrome, hostHistory(publishPending), draftLockExtension({
+    refused: (editor, kind) => hostOf<Host>(editor)?.props.draft?.onRefused(kind),
+    paste: (editor, pasted) => {
+      const served = hostOf<Host>(editor);
+      if (served) draftSide.paste(served, pasted);
+    },
+  })));
   const [reading] = useState(() => () => readingExtensions(labels, ime));
 
   // A large read-only document opens passive until the reader asks for the complete editor (R-PERF-1–3).
@@ -526,6 +552,12 @@ export function LatticeVisualMarkdownEditor(props: VisualMarkdownEditorProps): J
     // A pending swap reads the latest text when it lands.
     if (current.pending !== "swap" && (text !== current.accepted || current.pending)) scheduleLoad(current, "canonical");
   }, [activePath, editor, text]);
+
+  // After the load effect, so a start reads the file just shown.
+  const drafting = Boolean(props.draft);
+  useEffect(() => {
+    queueMicrotask(() => draftSide.sync(host.current));
+  }, [activePath, drafting, editor]);
 
   useEffect(() => {
     onEligibilityChange?.(reason);

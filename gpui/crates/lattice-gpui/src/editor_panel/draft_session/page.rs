@@ -121,6 +121,114 @@ impl EditorPanel {
         if !kept {
             let current = self.buffer.read(cx).text();
             document.update(cx, |document, cx| document.resend_source(current, cx));
+//! Drafting in a Markdown file's visual page. The page locks itself
+//! (`src/editor/markdown/engine/draft-lock.ts`); here it is told where the
+//! writing point is, and what it sends is checked again by the gate.
+
+use gpui::{Context, Entity, Focusable as _, Window};
+
+use super::{State, keys::Refused};
+use crate::editor_panel::{DocumentView, EditorPanel, views::is_html};
+use crate::structured::{PageDraft, StructuredDocument};
+
+impl EditorPanel {
+    /// Whether this file's visual view is the Markdown page.
+    pub(super) fn has_markdown_page(&self) -> bool {
+        self.views.is_some() && !self.is_bib() && !is_html(&self.path)
+    }
+
+    /// Whether the writer's next words go into the Markdown page rather than
+    /// the source editor.
+    pub(super) fn drafts_in_page(&self) -> bool {
+        self.markdown_document().is_some()
+            && match self.document_view() {
+                Some(DocumentView::Preview) => true,
+                Some(DocumentView::Source) | None => false,
+                Some(_) => self.draft_session.page_caret.is_some(),
+            }
+    }
+
+    /// Put the keyboard back on the surface being written in.
+    pub(super) fn focus_draft_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self
+            .markdown_document()
+            .filter(|_| self.drafts_in_page())
+            .and_then(|document| document.read(cx).focus_handle(cx));
+        let focus = page.unwrap_or_else(|| self.editor.focus_handle(cx));
+        window.focus(&focus, cx);
+    }
+
+    /// The writing point in the file, in UTF-16 units, while a draft runs.
+    pub(crate) fn draft_at(&self, cx: &gpui::App) -> Option<usize> {
+        let point = self.draft_gate(cx)?.read(cx).point(cx);
+        let text = self.buffer.read(cx).snapshot();
+        Some(text.as_rope().offset_to_offset_utf16(point).0)
+    }
+
+    /// Start or end the page's lock with the draft's.
+    pub(crate) fn show_page_draft(
+        &mut self,
+        document: &Entity<StructuredDocument>,
+        cx: &mut Context<Self>,
+    ) {
+        let draft = self.draft_at(cx);
+        let source = self.buffer.read(cx).text();
+        let focus = self.drafts_in_page();
+        document.update(cx, |document, cx| {
+            document.set_draft(draft, source, focus, cx)
+        });
+    }
+
+    /// The page's edit during a draft: the gate takes an addition at the
+    /// writing point, and anything else gets the buffer's text back.
+    pub(crate) fn take_drafted_page_edit(
+        &mut self,
+        document: &Entity<StructuredDocument>,
+        base: &str,
+        source: &str,
+        join: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let taken = self.draft_gate(cx).is_some_and(|gate| {
+            gate.update(cx, |gate, cx| {
+                gate.page_edit(base, source, join.unwrap_or(false), window, cx)
+            })
+        });
+        let at = self.draft_at(cx);
+        let current = self.buffer.read(cx).text();
+        document.update(cx, |document, cx| {
+            document.draft_moved(at);
+            if !taken {
+                document.resend_source(current, cx);
+            }
+        });
+    }
+
+    pub(crate) fn on_page_draft(
+        &mut self,
+        event: &PageDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PageDraft::Refused(kind) => self.show_refusal(
+                match kind.as_str() {
+                    "cut" => Refused::Cut,
+                    "undo" => Refused::Undo,
+                    _ => Refused::Delete,
+                },
+                cx,
+            ),
+            // The page cannot write this file: the source stands in for it.
+            PageDraft::Unavailable => {
+                if !matches!(self.draft_session.state, State::Running(_)) {
+                    return;
+                }
+                self.draft_session.source_only = true;
+                self.set_document_view(DocumentView::Source, window, cx);
+                window.focus(&self.editor.focus_handle(cx), cx);
+            }
         }
     }
 }

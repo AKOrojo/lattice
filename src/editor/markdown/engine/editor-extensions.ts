@@ -31,7 +31,7 @@ export function readingExtensions(labels: Partial<Record<RawBlockKind, string>>,
  * The complete editor: a long document is drawn only near the viewport
  * (R-PERF-3). `history` routes undo and redo to the host.
  */
-export function editorExtensions(labels: Partial<Record<RawBlockKind, string>>, ime: ImeGuard, chrome: Chrome, history: AnyExtension): AnyExtension[] {
+export function editorExtensions(labels: Partial<Record<RawBlockKind, string>>, ime: ImeGuard, chrome: Chrome, history: AnyExtension, draft: AnyExtension): AnyExtension[] {
   return blockWindow([
     ...readingExtensions(labels, ime),
     ...chromeExtensions(chrome),
@@ -44,5 +44,6 @@ export function editorExtensions(labels: Partial<Record<RawBlockKind, string>>, 
     SmartTypography.configure({ enabled: () => Boolean(chrome.host.props().smartTypography) }),
     Typewriter.configure({ enabled: () => Boolean(chrome.host.props().typewriter) }),
     history,
+    draft,
   ], { anchors: blockAnchors });
 }

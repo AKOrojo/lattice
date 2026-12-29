@@ -25,6 +25,8 @@ impl Shell {
             let gate = panel.lattice_editor().read(cx).draft().cloned();
             let zed = panel.editor().clone();
             let document = panel.structured().or(panel.markdown_document()).cloned();
+            // A Markdown page locks itself during a draft and stays writable.
+            let page_drafts = panel.markdown_document().is_some();
             let changed = zed.update(cx, |zed, cx| {
                 let changed = !drafting && zed.read_only(cx) == editable;
                 if changed {
@@ -42,7 +44,7 @@ impl Shell {
             }
             if let Some(document) = document {
                 document.update(cx, |document, cx| {
-                    document.set_editable(editable && !drafting, cx)
+                    document.set_editable(editable && (!drafting || page_drafts), cx)
                 });
             }
         }

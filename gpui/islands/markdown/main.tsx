@@ -43,6 +43,11 @@
  *   md:annotate-selection               the app's Annotate selection: open the note form on the selection
  *   md:review         { review }        the proposal under review; its card's choices: md:review-action (`proposal.tsx`)
  *   doc:editable      { editable }      the file may (not) be edited here
+ *   md:draft          { at, source, focus }   timed drafting locks the page at UTF-16 offset `at` of
+ *                     the file (null: unlocks it); `doc:open` and `doc:source` carry `draftAt` while it runs
+ *   md:draft-refused  { kind }          (page to host) a delete, cut or undo the locked page did not take
+ *   md:draft-composing { composing }    (page to host) an input method is composing in the locked page
+ *   md:draft-unavailable                (page to host) the page cannot write this file; the source takes over
  *   md:print, md:print-done   Export PDF's copy of the document for paper (`print.tsx`)
  * Page to host:
  *   md:change         { source, base, join }  the whole file after an edit made against `base`;
@@ -103,6 +108,7 @@ import { NO_OVERLEAF, useOverleafChanges, type MarkdownOverleaf } from "./overle
 import { openAnnotation, useAnnotationComposer, useAnnotations } from "./annotations";
 import { useProposalCard } from "./proposal";
 import { useViewportLock } from "./viewport-lock";
+import { followSource, useDraft, type Draft } from "./draft";
 import {
   capturePreviewViewport, restorePreviewViewport, spliceMarkdownBody, useSettledPreviewText,
   type PreviewViewportSnapshot,
@@ -128,7 +134,9 @@ type MarkdownOpen = {
   tableWidths?: SavedTable[];
   listFolds?: ListFold[];
   listZoom?: ListFold | null;
+  draftAt?: number;
 };
+
 
 const NO_TABLES: SavedTable[] = [];
 
@@ -153,11 +161,13 @@ type State = {
   tableWidths: SavedTable[];
   listFolds: ListFold[];
   listZoom: ListFold | null;
+  draft: Draft;
 };
 
 type Action =
   | { type: "open"; open: MarkdownOpen }
-  | { type: "source"; source: string }
+  | { type: "source"; source: string; draftAt?: number }
+  | { type: "draft"; draft: Draft }
   | { type: "split"; split: boolean }
   | { type: "ready" }
   | { type: "assets" }
@@ -185,9 +195,15 @@ function reduce(state: State, action: Action): State {
         tableWidths: action.open.tableWidths ?? NO_TABLES,
         listFolds: action.open.listFolds ?? [],
         listZoom: action.open.listZoom ?? null,
+        draft: action.open.draftAt == null ? null : { at: action.open.draftAt, focus: false },
       };
     case "source":
-      return { ...state, source: action.source };
+      return {
+        ...state, source: action.source,
+        draft: state.draft && action.draftAt != null ? { ...state.draft, at: action.draftAt } : state.draft,
+      };
+    case "draft":
+      return { ...state, draft: action.draft };
     case "split":
       return { ...state, split: action.split };
     case "ready":
@@ -235,9 +251,10 @@ function Markdown() {
   const [state, dispatch] = useReducer(reduce, {
     opened: null, source: "", split: false, ready: false, assetRevision: 0, reveal: null, files: [], texSources: [],
     paper: null, presence: [], papers: [], overleaf: NO_OVERLEAF, tableWidths: NO_TABLES, listFolds: [], listZoom: null,
+    draft: null,
   });
   const { opened, source, split, ready, assetRevision, reveal, files, texSources, paper, presence, papers, overleaf, tableWidths } = state;
-  const { listFolds, listZoom } = state;
+  const { listFolds, listZoom, draft } = state;
   // Why the engine cannot show this text as written (`paperVisualEligibilityReason`).
   const [eligibility, setEligibility] = useState<string | null>(null);
   // The file as the page has it: the owner's latest, or the page's own edit.
@@ -290,10 +307,7 @@ function Markdown() {
         dispatch({ type: "open", open });
         void activateLocale(open.locale).then(() => dispatch({ type: "ready" }));
       }),
-      bridge.on("doc:source", (payload) => {
-        const next = (payload as { source: string }).source;
-        if (next !== sourceRef.current) dispatch({ type: "source", source: next });
-      }),
+      ...followSource(markEcho, sourceRef, dispatch),
       // A hidden page keeps its document; the owner hides its view.
       bridge.on("doc:active", () => {}),
       // The editor's flush calls onChangeMarkdown at once, so its md:change goes first.
@@ -355,7 +369,7 @@ function Markdown() {
     ];
     bridge.ready();
     return () => { for (const stop of stops) stop(); };
-  }, [workspaceIndex]);
+  }, [markEcho, workspaceIndex]);
 
   useEffect(() => {
     if (!opened || !ready) return;
@@ -423,6 +437,8 @@ function Markdown() {
     return true;
   }, [markEcho]);
 
+  const editorDraft = useDraft(draft, start, eligibility != null || Boolean(paper));
+
   const tableColumnWidths = useMemo((): TableColumnWidths => ({
     tables: tableWidths,
     onChange: (tables) => {
@@ -486,7 +502,6 @@ function Markdown() {
     frame = requestAnimationFrame(restore);
     return () => cancelAnimationFrame(frame);
   }, [unmarked]);
-  useEffect(() => { if (!masthead) setEligibility(null); }, [masthead]);
   // The reader's strip names the paper only while the masthead is off screen
   // (`useMastheadInView` in paper-reader.tsx): the viewport clips the title,
   // so it stops intersecting exactly when it has scrolled out from under the
@@ -561,7 +576,8 @@ function Markdown() {
           numericColumns
           smartTypography={Boolean(editorType?.smartTypography)}
           typewriter={typewriter}
-          onEligibilityChange={masthead ? setEligibility : undefined}
+          onEligibilityChange={setEligibility}
+          draft={editorDraft}
           onChangeMarkdown={onChangeMarkdown}
           onFlushPendingChange={onFlushPendingChange}
           synchronizeSourceScroll={split || reveal !== null}

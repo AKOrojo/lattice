@@ -98,6 +98,7 @@ Settings › Editor has a "Ruff hints" switch under "Python code help", on by de
 Code that edits a buffer without going through the editor asks `draft::locked` first; a new such path must do the same.
 The LaTeX Visual page stays up during a draft and holds the same rule itself (`src/editor/latex/draft-gate.ts`), since its CodeMirror takes the keys.
 The owner then takes the page's new source only as an insertion at its own writing point (`DraftGate::write_from_page`), and sends the page the buffer's text again otherwise.
+A visual page that drafts in place (Markdown's) locks itself (`src/editor/markdown/engine/draft-lock.ts`) and sends whole new sources, which `DraftGate::page_edit` takes only as an addition at the writing point (`draft/page_edit.rs`); anything else gets the buffer's text back.
 The session (clock, saving, ending) and its views are in `lattice-gpui/src/editor_panel/draft_session.rs` and the folder beside it.
 
 A command of the writer's that rewrites a file on disk and reloads it goes past the lock, so it asks `waits_for_draft` (or `drafted_message`) before it writes: restores, conflict resolution, renames of a symbol, figure replacement, the Agent's checkpoint Undo, moves and deletes, and everything that adds to or edits the bibliography or a paper's note.

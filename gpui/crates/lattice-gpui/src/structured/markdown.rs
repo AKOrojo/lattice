@@ -40,11 +40,13 @@ use super::{StructuredDocument, StructuredEvent};
 use crate::papers::reader::quote_page::QuotePdf;
 use crate::project::{Project, ProjectEvent};
 
+mod drafting;
 mod paper_quotes;
 mod paper_reading;
 mod print;
 mod saved_images;
 
+pub use drafting::PageDraft;
 pub use paper_reading::{PaperNoteIdentity, PaperPdfIdentity, PaperReading};
 
 /// A drafting page's claim about its edit, for the panel to check.
@@ -72,6 +74,8 @@ pub enum MarkdownEvent {
     },
     Undo,
     Redo,
+    /// What a page locked for timed drafting says beside its edits.
+    Draft(PageDraft),
     /// Show the source, the caret at this UTF-16 offset of the file.
     ViewInSource(usize),
     /// A link to a project file was followed.
@@ -136,6 +140,7 @@ pub(super) struct MarkdownSession {
     pub(super) papers: Value,
     /// Export PDF's print the page is drawing.
     print: print::PendingPrint,
+    draft: drafting::DraftState,
 }
 
 impl MarkdownSession {
@@ -151,6 +156,7 @@ impl MarkdownSession {
             paper: None,
             papers: json!([]),
             print: print::PendingPrint::default(),
+            draft: Default::default(),
         }
     }
 }
@@ -388,6 +394,7 @@ impl StructuredDocument {
         payload["projectRoot"] = json!(self.root.to_string_lossy());
         payload["editable"] = json!(self.editable);
         payload["split"] = json!(session.split);
+        session.draft.fill(payload);
         self.visual.fill_open(payload);
         payload["files"] = session.files.clone();
         payload["texSources"] = json!(session.tex_sources);
@@ -448,7 +455,7 @@ impl StructuredDocument {
     pub fn resend_source(&mut self, source: String, cx: &mut Context<Self>) {
         self.source = source;
         let source = self.source.clone();
-        self.post("doc:source", json!({ "source": source }), cx);
+        self.post_source(source, cx);
     }
 
     pub(super) fn on_markdown_message(
@@ -505,6 +512,12 @@ impl StructuredDocument {
                 Some(id) => MarkdownEvent::OverleafReject(id),
                 None => return,
             },
+            "md:draft-composing" => return self.page_composes(payload),
+            "md:draft-refused" => match text(payload, "kind") {
+                Some(kind) => MarkdownEvent::Draft(PageDraft::Refused(kind)),
+                None => return,
+            },
+            "md:draft-unavailable" => MarkdownEvent::Draft(PageDraft::Unavailable),
             "md:undo" => MarkdownEvent::Undo,
             "md:redo" => MarkdownEvent::Redo,
             "md:view-in-source" => {
