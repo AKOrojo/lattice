@@ -8,15 +8,13 @@
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Transform } from "@tiptap/pm/transform";
 import { inTable, lineBefore, lineIsEmpty } from "./draft-lock";
-import { wordsAt } from "./draft-probe";
+import { offsetAt, source, wordsAt } from "./draft-probe";
 import { adoptNodes, serializeMarkdown } from "./markdown-document";
 import { SourceMap } from "./source-map";
 
 /** Closing syntax that may follow a line's last character. */
 const CLOSING = /^(?:\*|_|~~|==|\+\+|`|\$|\]\((?:[^()\n]|\([^()\n]*\))*\)|\]\[[^\]\n]*\]|\]|<\/[A-Za-z][\w-]*>|>|[ \t]+#+(?=[ \t]*(?:\r?\n|$)))+(?=[ \t]*(?:\||\r?\n|$))/;
 const FENCE = /^\r?\n[ \t>]*(?:`{3,}|~{3,})/;
-
-const source = (map: SourceMap) => map.text.replace(/^\uFEFF/, "");
 
 /** The last top-level block ending at or before `limit`, a child index, and where it ends. */
 export function blockAbove(doc: PmNode, map: SourceMap, limit: (child: number, end: number) => boolean): { child: number; end: number } | null {
@@ -27,15 +25,6 @@ export function blockAbove(doc: PmNode, map: SourceMap, limit: (child: number, e
     if (range && !(node.type.name === "paragraph" && !node.content.size) && limit(child, range.to - bom)) return { child, end: range.to - bom };
   }
   return null;
-}
-
-function offsetAt(map: SourceMap, pos: number): number | null {
-  const at = map.positionToRowColumn(pos);
-  if (!at) return null;
-  const text = source(map);
-  let start = 0;
-  for (let row = 0; row < at[0]; row += 1) start = text.indexOf("\n", start) + 1;
-  return start + at[1];
 }
 
 /** Where words would go in the file, and what has to precede them there. */
@@ -141,17 +130,17 @@ export function caretPlace(doc: PmNode, map: SourceMap, head: number): Place | n
     if ($head.parent.content.size) {
       // After a line break: just past it where the file has it, else a new line at the break.
       const kept = wordsAt(doc, map, head, null);
-      if (kept != null) return plain(kept);
+      if (kept) return kept;
       const cut = new Transform(doc).delete(head - 1, head).doc;
       const place = caretPlace(cut, new SourceMap(cut, adoptNodes(map.baseline, cut), map.text), head - 1);
       return place && { ...place, cut: place.cut ?? { doc: cut, pos: head - 1 } };
     }
-    const above = $head.depth === 1 && !$head.parent.content.size ? blockAbove(doc, map, (child) => child < $head.index(0)) : null;
+    const above = $head.depth === 1 ? blockAbove(doc, map, (child) => child < $head.index(0)) : null;
     if (above) return plain(above.end);
     // An empty cell of a padded table has its own place; the line above it is another cell.
     const cell = inTable(doc, head) ? offsetAt(map, head) : null;
     if (cell != null) return plain(cell);
-    // A new line inside a list or quote, or after a hard break: the end of the line above stands for it.
+    // A new line inside a list or quote: the end of the line above stands for it.
     const before = lineBefore(doc, head);
     if (before == null) return plain(offsetAt(map, head));
     pos = before;
@@ -168,7 +157,9 @@ export function caretPlace(doc: PmNode, map: SourceMap, head: number): Place | n
     const closing = ($pos.parent.type.spec.code ? (pos === head ? null : FENCE) : CLOSING)?.exec(rest);
     guess += closing?.[0].length ?? 0;
   }
-  return plain(wordsAt(doc, map, pos, guess));
+  // From the line below, past the closing syntax is past the whole line.
+  if (pos !== head && guess != null) return plain(guess);
+  return wordsAt(doc, map, pos, guess);
 }
 
 export function caretOffset(doc: PmNode, map: SourceMap, head: number): number | null {

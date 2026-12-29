@@ -33,7 +33,11 @@ function semanticJSON(node: JSONContent): unknown {
     .map((mark) => [mark.type, Object.fromEntries(Object.entries(mark.attrs ?? {}).filter(([name]) => !STYLE_ATTRIBUTES.has(name)))]);
   if (node.type === "text") return { text: node.text, marks };
   const content: unknown[] = [];
-  for (const child of node.content ?? []) {
+  let children = node.content ?? [];
+  if (TEXTBLOCKS.has(node.type ?? "")) {
+    while (lostBreak(children.at(-1)?.type, children.at(-1)?.attrs?.markup)) children = children.slice(0, -1);
+  }
+  for (const child of children) {
     const value = semanticJSON(child) as { text?: string; marks?: unknown } | null;
     if (!value) continue;
     const previous = content[content.length - 1] as { text?: string; marks?: unknown } | undefined;
@@ -56,6 +60,11 @@ function semanticJSON(node: JSONContent): unknown {
 }
 
 const TEXTBLOCKS = new Set(["paragraph", "heading"]);
+
+/** A break ending a line has no Markdown form, unless written as `<br>`. */
+export function lostBreak(type: string | undefined, markup: unknown): boolean {
+  return type === "hardBreak" && !String(markup ?? "").startsWith("<");
+}
 
 /**
  * A table with no column aligned. An inserted table has `align: null`, but GFM
