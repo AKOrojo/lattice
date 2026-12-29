@@ -31,6 +31,7 @@ use editor::{
 use gpui::{AppContext as _, Context, Entity, Focusable as _, Window, point};
 use language::{Bias, OffsetUtf16, Point};
 
+use super::draft_session::Refused;
 use super::{DocumentView, EditorPanel, EditorPanelEvent};
 use crate::annotations::AnnotationRequest;
 use crate::structured::{MarkdownEvent, StructuredDocument, StructuredEvent};
@@ -84,6 +85,9 @@ impl EditorPanel {
         self.forward_markdown_review(&document, cx);
         self.forward_markdown_annotations(&document, cx);
         self.forward_annotation_review(&document, cx);
+        if self.drafting(cx) {
+            self.show_page_draft(&document, cx);
+        }
         document
     }
 
@@ -114,7 +118,16 @@ impl EditorPanel {
             }
             MarkdownEvent::Undo | MarkdownEvent::Redo if self.drafting(cx) => {
                 self.page_draft_refused("undo", cx)
+            MarkdownEvent::Edit { base, source, join } if self.drafting(cx) => {
+                self.take_drafted_page_edit(document, base, source, *join, window, cx)
             }
+            MarkdownEvent::Edit { base, source, join } => {
+                self.take_markdown_edit(document, base, source, *join, window, cx)
+            }
+            MarkdownEvent::Undo | MarkdownEvent::Redo if self.drafting(cx) => {
+                self.show_refusal(Refused::Undo, cx)
+            }
+            MarkdownEvent::Draft(event) => self.on_page_draft(event, window, cx),
             MarkdownEvent::Undo => self
                 .editor
                 .update(cx, |editor, cx| editor.undo(&Undo, window, cx)),

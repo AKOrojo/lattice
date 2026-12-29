@@ -52,6 +52,7 @@ use crate::notices;
 
 pub use latex_visual::LatexEvent;
 pub use markdown::{MarkdownEvent, PageWrite, PaperNoteIdentity, PaperPdfIdentity, PaperReading};
+pub use markdown::{MarkdownEvent, PageDraft, PaperNoteIdentity, PaperPdfIdentity, PaperReading};
 pub use markdown_host::{VisualCaret, VisualNote, VisualReviewAction};
 pub use slides::{DeckSession, handles as deck_handles};
 
@@ -358,7 +359,7 @@ impl StructuredDocument {
         }
         self.source = source;
         let source = self.source.clone();
-        self.post("doc:source", json!({ "source": source }), cx);
+        self.post_source(source, cx);
         self.merge_board(cx);
     }
 

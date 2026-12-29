@@ -22,6 +22,8 @@ mod count;
 mod keys;
 mod page;
 
+pub(crate) use keys::Refused;
+
 gpui::actions!(
     lattice,
     [
@@ -174,16 +176,21 @@ impl EditorPanel {
         // A `.tex` file's Visual page drafts in place. Elsewhere the source
         // takes a visual view's place, at the page's caret, before the gate
         // reads it.
+        // The gate reads the source editor's caret: take the page's there. A
+        // Markdown page then writes through the gate itself; the source takes
+        // any other visual view's place.
         let at = self.page_caret(cx);
         let on_page = self.shows_latex_visual(cx);
         self.draft_session.source_only = !on_page;
         self.draft_session.page_composing = false;
+        let paged = self.has_markdown_page();
+        self.draft_session.source_only = !paged;
         self.sync_latex_view(window, cx);
         let came_from = self
             .views
             .as_ref()
             .map(|views| views.view())
-            .filter(|view| *view == DocumentView::Preview);
+            .filter(|view| *view == DocumentView::Preview && !paged);
         if came_from.is_some() {
             self.set_document_view(DocumentView::Source, window, cx);
         }
@@ -203,6 +210,10 @@ impl EditorPanel {
         // Conflict choices show only where the file can be edited.
         self.paint_conflicts(cx);
         self.focus_writing(window, cx);
+        if let Some(page) = self.markdown_document().cloned() {
+            self.show_page_draft(&page, cx);
+        }
+        self.focus_draft_surface(window, cx);
         let tick = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
@@ -306,6 +317,13 @@ impl EditorPanel {
         let focused = self.editor.focus_handle(cx).is_focused(window);
         // A page's composition is let finish while the page is up.
         let page_composing = self.draft_session.page_composing && self.shows_latex_visual(cx);
+        let page = self.markdown_document().map(|page| page.read(cx));
+        let page_composing = page.is_some_and(|page| page.composing_in_page());
+        let page_focused = page
+            .and_then(|page| page.focus_handle(cx))
+            .is_some_and(|focus| focus.contains_focused(window, cx));
+        let composing = gate.update(cx, |gate, cx| gate.composing(window, cx)) || page_composing;
+        let focused = self.editor.focus_handle(cx).is_focused(window) || page_focused;
         let dirty = self.is_dirty(cx);
         let State::Running(running) = &mut self.draft_session.state else {
             return;
@@ -356,6 +374,9 @@ impl EditorPanel {
         self.draft_session.source_only = false;
         self.sync_latex_view(window, cx);
         self.forward_latex_draft(cx);
+        if let Some(page) = self.markdown_document().cloned() {
+            self.show_page_draft(&page, cx);
+        }
         if let Some(view) = running.came_from {
             self.set_document_view(view, window, cx);
         }
