@@ -97,7 +97,7 @@ function bareItem(doc: PmNode, map: SourceMap, head: number): Place | null {
   return null;
 }
 
-/** A line's trailing space is not in the file: place the line without it, and give the space back. */
+/** A line's trailing space may not be in the file: place the line without it, and give back what the file lacks. */
 function beforeSpace(doc: PmNode, map: SourceMap, end: number): Place | null {
   const $end = doc.resolve(end);
   if (!$end.parent.isTextblock || $end.parent.type.spec.code || end !== $end.end()) return null;
@@ -105,7 +105,16 @@ function beforeSpace(doc: PmNode, map: SourceMap, end: number): Place | null {
   if (!spaces) return null;
   const trimmed = new Transform(doc).delete(end - spaces.length, end).doc;
   const place = caretPlace(trimmed, new SourceMap(trimmed, adoptNodes(map.baseline, trimmed), map.text), end - spaces.length);
-  return place && { at: place.at, lead: spaces };
+  if (!place) return null;
+  return source(map).startsWith(spaces, place.at) ? { at: place.at + spaces.length, lead: "" } : { at: place.at, lead: spaces };
+}
+
+/** A line of nothing but spaces, which Markdown reads as an empty one: its content's range. */
+export function spacesOnly(doc: PmNode, pos: number): { from: number; to: number } | null {
+  const $pos = doc.resolve(pos);
+  const { parent } = $pos;
+  if (!parent.isTextblock || parent.type.spec.code || parent.childCount !== 1 || !/^[ \t]+$/.test(parent.firstChild!.text ?? "")) return null;
+  return { from: $pos.start(), to: $pos.end() };
 }
 
 /** The position after the top-level child `child`. */
@@ -116,6 +125,11 @@ export function afterChild(doc: PmNode, child: number): number {
 }
 
 export function caretPlace(doc: PmNode, map: SourceMap, head: number): Place | null {
+  const spaces = spacesOnly(doc, head);
+  if (spaces) {
+    const blank = new Transform(doc).delete(spaces.from, spaces.to).doc;
+    return caretPlace(blank, new SourceMap(blank, adoptNodes(map.baseline, blank), map.text), spaces.from);
+  }
   const empty = emptyLine(doc, map, head);
   if (empty) return empty;
   const plain = (at: number | null) => (at == null ? null : { at, lead: "" });
@@ -132,13 +146,13 @@ export function caretPlace(doc: PmNode, map: SourceMap, head: number): Place | n
     if (before == null) return plain(offsetAt(map, head));
     pos = before;
   }
+  // Looked for first: a space the file lacks can be matched to the newline after the line.
+  const trailing = beforeSpace(doc, map, pos);
+  // Seen from the line below, the space is behind the point already.
+  if (trailing) return pos === head ? trailing : plain(trailing.at);
   const offset = offsetAt(map, pos);
+  if (offset == null) return null;
   const $pos = doc.resolve(pos);
-  if (offset == null) {
-    const place = beforeSpace(doc, map, pos);
-    // Seen from the line below, the space is behind the point already.
-    return place && (pos === head ? place : plain(place.at));
-  }
   if (!$pos.parent.isTextblock || $pos.pos !== $pos.end()) return plain(offset);
   const rest = source(map).slice(offset);
   // Past the closing fence only from the line below: at the code's end the caret is still inside it.
