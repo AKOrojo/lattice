@@ -13,7 +13,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useLingui } from "@lingui/react/macro";
 import type { EditorOptions } from "@tiptap/core";
-import { Selection, TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { InlineMessage } from "../../../components/ui/inline-message";
@@ -24,10 +23,8 @@ import { openMarkdownLink } from "../markdown-link-routing";
 import { markdownPreviewSyncPolicy } from "../markdown-preview-sync-policy";
 import { ProjectImageHostProvider } from "../project-image-host";
 import { DocumentHeadingRail } from "../document-heading-rail";
-import type { VisualMarkdownEditorProps, VisualRevealTarget } from "../visual-editor-props";
-import { resolveCommentAnchor } from "../../comments/editor-comment-data";
-import { focusWhenShown } from "../../focus-when-shown";
-import { revealPosition, scrollToTarget } from "./block-window";
+import type { VisualMarkdownEditorProps } from "../visual-editor-props";
+import { scrollToTarget } from "./block-window";
 import { REFRESH_ANCHORS, plannedHeadings } from "./heading-anchors";
 import { NO_HEADINGS, railHeadings, sameHeadings } from "./rail-headings";
 import { PassiveView, passiveFor, revealPassiveLine } from "./passive-view";
@@ -42,7 +39,7 @@ import { initialDocument, rebindBaseline } from "./initial-document";
 import { SourceMap } from "./source-map";
 import { selectionMarkdown } from "./selection-markdown";
 import { buildOverlays, setOverlays } from "./source-overlays";
-import { REVEAL_FLASH_MS, setRevealFlash } from "./reveal-flash";
+import { landOn, revealTarget } from "./reveal-target";
 import { TableControls } from "./views/table-controls";
 import { EngineChrome, EngineFindBar, createChrome } from "./chrome/engine-chrome";
 import { watchPointerHold, type PointerHold } from "../../../lib/pointer-hold";
@@ -167,72 +164,6 @@ function clearTimers(host: Host) {
 
 /** How long a jump waits for the document it names to be the one shown before giving up. */
 const REVEAL_WAIT_MS = 3000;
-
-/** The text offset where 1-based `line` of `text` starts, clamped to the text. */
-function lineOffset(text: string, line: number): number {
-  let offset = 0;
-  for (let row = 1; row < line; row += 1) {
-    const next = text.indexOf("\n", offset);
-    if (next < 0) return offset;
-    offset = next + 1;
-  }
-  return offset;
-}
-
-/**
- * The document range a jump lands on: the comment's anchor, or the start of
- * the line — or, for a line nothing shown sits on (a blank line, hidden
- * markup), the start of the next block that is shown.
- */
-function targetRange(host: Host, map: SourceMap, target: VisualRevealTarget): { from: number; to: number } | null {
-  if ("commentId" in target) {
-    const comment = host.props.editorComments?.find((item) => item.id === target.commentId);
-    const anchor = comment && resolveCommentAnchor(map.text, comment);
-    if (!anchor) return null;
-    const from = map.offsetToPosition(anchor.from, "forward");
-    const to = map.offsetToPosition(anchor.to, "backward");
-    return from == null ? null : { from, to: to != null && to > from ? to : from };
-  }
-  const offset = lineOffset(map.text, target.line);
-  const exact = map.offsetToPosition(offset, "forward");
-  if (exact != null) return { from: exact, to: exact };
-  const labels = map.labels();
-  const label = labels.find((entry) => entry.to >= offset) ?? labels.at(-1);
-  if (!label) return null;
-  const from = map.offsetToPosition(label.from, "forward") ?? label.pos + 1;
-  return { from, to: from };
-}
-
-/** Land on `target`: select it, center it, mark its block for a moment. False when it is not in the shown document. */
-function revealTarget(host: Host, target: VisualRevealTarget): boolean {
-  const map = sourceMapOf(host);
-  const range = map && targetRange(host, map, target);
-  return Boolean(range) && landOn(host, range!);
-}
-
-/** Select `range`, center its start and mark its top-level block for a moment. */
-function landOn(host: Host, range: { from: number; to: number }): boolean {
-  const { editor } = host;
-  if (!editor || editor.isDestroyed) return false;
-  const { view } = editor;
-  const { doc } = view.state;
-  const from = Math.min(range.from, doc.content.size);
-  const $from = doc.resolve(from);
-  const blockFrom = $from.depth ? $from.before(1) : from;
-  const blockNode = doc.nodeAt(blockFrom);
-  const selection = range.to > from ? TextSelection.create(doc, from, Math.min(range.to, doc.content.size)) : Selection.near($from);
-  // Selecting first pins (and so draws) the target's block in a windowed document.
-  const transaction = view.state.tr.setSelection(selection);
-  view.dispatch(blockNode ? setRevealFlash(transaction, { from: blockFrom, to: blockFrom + blockNode.nodeSize }) : transaction);
-  focusWhenShown({ dom: view.dom, focus: () => view.focus(), hasFocus: () => view.hasFocus(), alive: () => !editor.isDestroyed });
-  revealPosition(view, selection.from);
-  if (host.revealTimer) clearTimeout(host.revealTimer);
-  host.revealTimer = setTimeout(() => {
-    host.revealTimer = null;
-    if (!editor.isDestroyed) editor.view.dispatch(setRevealFlash(editor.view.state.tr, null));
-  }, REVEAL_FLASH_MS);
-  return true;
-}
 
 /**
  * Serialize and publish a pending edit. Returns whether the document is safe to
@@ -623,7 +554,7 @@ export function LatticeVisualMarkdownEditor(props: VisualMarkdownEditorProps): J
       const shown = current.path === activePath && current.pending == null && current.accepted === current.props.text;
       const landed = passive && "line" in revealRequest.target
         ? revealPassiveLine(layer, passive, revealRequest.target.line)
-        : shown && revealTarget(current, revealRequest.target);
+        : shown && revealTarget(current, sourceMapOf(current), revealRequest.target);
       if (!landed && performance.now() < deadline) {
         frame = requestAnimationFrame(attempt);
         return;
