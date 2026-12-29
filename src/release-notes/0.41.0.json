@@ -1,0 +1,204 @@
+{
+  "version": "0.41.0",
+  "date": "2026-12-29",
+  "highlights": [
+    {
+      "title": {
+        "en": "Timed drafting on the Mac",
+        "zh": "Mac 上可以限时起草了"
+      },
+      "body": {
+        "en": "Lock a file so that you can only write forward, for 5 to 90 minutes or with no limit. It works in any text file, and you can stay in the Markdown preview or the LaTeX Visual view while you write. Choose Timed drafting from the editor's menu or the command palette. (#2088, #2094, #2098, #2103)",
+        "zh": "把文件锁成只能往后写，时长 5 到 90 分钟，也可以不限时。任何文本文件都行，写的时候可以留在 Markdown 预览或 LaTeX 可视编辑器里。在编辑器菜单或命令面板里选限时起草。(#2088, #2094, #2098, #2103)"
+      }
+    },
+    {
+      "title": {
+        "en": "Track changes in every text file, with names",
+        "zh": "所有文本文件都能跟踪修订，并标明是谁改的"
+      },
+      "body": {
+        "en": "On the Mac, track changes now covers Markdown, Typst, code and plain text as well as LaTeX, and each change says whether you, the Agent, a connected program or something outside Lattice made it. In Markdown you can accept or reject a change right on the page. (#2105, #2109)",
+        "zh": "在 Mac 上，跟踪修订现在除了 LaTeX，还覆盖 Markdown、Typst、代码和纯文本，每处改动都标明是你、Agent、连接的程序还是 Lattice 之外改的。Markdown 里可以直接在页面上接受或拒绝。(#2105, #2109)"
+      }
+    },
+    {
+      "title": {
+        "en": "Drag any Markdown block, and put blocks side by side",
+        "zh": "Markdown 里任意块都能拖，还能左右分栏"
+      },
+      "body": {
+        "en": "Every paragraph, list row, picture and other block has its own grip. Drag it anywhere, including in and out of lists, or to the side of another block to make two to four columns. Cmd-D duplicates a block. (#2076, #2084, #2093, #2102)",
+        "zh": "每个段落、列表行、图片和其他块都有自己的拖动把手。可以拖到任何位置，包括拖进拖出列表；拖到另一个块的左边或右边，就排成两到四栏。Cmd-D 复制一个块。(#2076, #2084, #2093, #2102)"
+      }
+    },
+    {
+      "title": {
+        "en": "Scroll the source and the PDF together on the Mac",
+        "zh": "Mac 上源码和 PDF 能一起滚动了"
+      },
+      "body": {
+        "en": "Turn on Sync scrolling with the link button in the PDF toolbar, and whichever side you scroll leads while the other follows. It works for LaTeX and Typst, and when the PDF moves into another source file, the source changes to that file. It is off until you turn it on. Typst users get a new Typst support download at their next build. (#2033, #2034, #2037)",
+        "zh": "点 PDF 工具栏里的链接按钮打开同步滚动，滚哪一边，哪一边带路，另一边跟着走。LaTeX 和 Typst 都可以；PDF 滚进另一个源文件时，源码也换到那个文件。默认关闭。用 Typst 的话，下次编译时会重新下载一次 Typst 支持。(#2033, #2034, #2037)"
+      }
+    },
+    {
+      "title": {
+        "en": "See the cited paper from any PDF on the Mac",
+        "zh": "Mac 上任意 PDF 里都能看到被引论文"
+      },
+      "body": {
+        "en": "Rest the pointer on a citation in the compiled PDF, a PDF in your project or a library paper to see the paper it cites. If your library doesn't have it yet, you can add it from that card. (#2039, #2041)",
+        "zh": "把指针停在编译出的 PDF、项目里的 PDF 或论文库论文的引用上，就能看到它引的是哪篇。论文库里还没有的话，可以直接从这张卡片添加。(#2039, #2041)"
+      }
+    },
+    {
+      "title": {
+        "en": "Citations in Markdown are easier to write and check",
+        "zh": "Markdown 里引用论文更好写、也更好查"
+      },
+      "body": {
+        "en": "Picking a paper from the @ menu now writes a short @key, and on the Mac hovering a citation shows the paper with its title, authors and venue. (#2053, #2062)",
+        "zh": "从 @ 菜单选论文，现在写入简短的 @key；在 Mac 上，把指针停在引用上会显示这篇论文的标题、作者和发表处。(#2053, #2062)"
+      }
+    },
+    {
+      "title": {
+        "en": "Embedded web pages in Markdown",
+        "zh": "Markdown 里嵌入的网页"
+      },
+      "body": {
+        "en": "On the Mac, HTML pages from your project now show and respond to clicks inside Preview and in the exported PDF. You can also resize an embedded page the way you resize an image. (#2048, #2054)",
+        "zh": "在 Mac 上，项目里的 HTML 页面现在能在预览和导出的 PDF 里显示出来，在预览里还能点击。嵌入的页面也能像图片一样拖动调整大小。(#2048, #2054)"
+      }
+    },
+    {
+      "title": {
+        "en": "Agents can open your projects",
+        "zh": "Agent 能自己打开项目了"
+      },
+      "body": {
+        "en": "A connected agent can open a project by name or folder, even while Lattice is closed on your Mac, and the list of connected programs shows where each one came from. (#2052, #2055)",
+        "zh": "连接上的 Agent 可以按名称或文件夹打开项目，Mac 上 Lattice 没开着也行；已连接程序的列表会显示每个程序从哪里连来。(#2052, #2055)"
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "en": "Overleaf behind a proxy. Live sync now goes through your proxy, and on the Mac a PAC file and the proxy exceptions list are followed. (#2070, #2077)",
+      "zh": "代理后面的 Overleaf：实时同步现在走代理；Mac 上也会遵循 PAC 文件和代理例外列表。(#2070, #2077)"
+    },
+    {
+      "en": "Exporting Markdown to PDF. Pages keep their size, A5 and A6 fit, tall pictures print whole and stay with their heading, and the extra blank pages are gone. (#2096, #2099, #2101, #2104, #2111)",
+      "zh": "Markdown 导出 PDF：页面不再整页缩小，A5、A6 也放得下，高图完整打印并和标题在一页，多出来的空白页没有了。(#2096, #2099, #2101, #2104, #2111)"
+    },
+    {
+      "en": "Word counts in Chinese. Each Chinese character now counts as one, and text after \\% is counted. (#2072, #2082)",
+      "zh": "中文字数：现在一个汉字算一个字，\\% 后面的文字也计入。(#2072, #2082)"
+    },
+    {
+      "en": "PDFs with unreadable pages. Lattice keeps the pages it can read and tells you which are missing. (#2065)",
+      "zh": "个别页读不出的 PDF：保留能读的页，并说明缺了哪几页。(#2065)"
+    },
+    {
+      "en": "Paper details. Authors and year are read from a linked PDF's first page, two authors who share a name both stay, and Chinese shortens author lists with 等. (#2068, #2075, #2079)",
+      "zh": "论文信息：从链接 PDF 的首页读取作者和年份，同名的两位作者都保留，中文界面里作者缩写用“等”。(#2068, #2075, #2079)"
+    },
+    {
+      "en": "Paper rows. Actions no longer overlap the citation key and venue. (#2064)",
+      "zh": "论文库的行：按钮不再盖住引用名和发表处。(#2064)"
+    },
+    {
+      "en": "One citation card. The PDF, source, Visual and Markdown views now show the same card. (#2108)",
+      "zh": "引用卡片统一：PDF、源码、可视和 Markdown 里现在显示同一种卡片。(#2108)"
+    },
+    {
+      "en": "Open spreadsheets. Changes made by another program now appear and recalculate. (#2063)",
+      "zh": "打开着的表格：其他程序做的修改现在会显示出来并重新计算。(#2063)"
+    },
+    {
+      "en": "Markdown editing. Editing inside a details block leaves other blocks untouched, a list item's HTML block keeps its bullet beside it, and block buttons stay hidden while you type. (#2091, #2095, #2097)",
+      "zh": "Markdown 编辑：改折叠块里的内容不会动到其他块，列表项里的 HTML 块旁边正常显示项目符号，打字时块按钮保持隐藏。(#2091, #2095, #2097)"
+    },
+    {
+      "en": "Tracked changes look clearer. New colours in the editor, the marked PDF and Overleaf suggestions, and long Chinese edits wrap in exported PDFs. (#2074, #2087, #2090)",
+      "zh": "修订更清楚：编辑器、对比 PDF 和 Overleaf 建议换了新配色，导出 PDF 里很长的中文修改会换行。(#2074, #2087, #2090)"
+    },
+    {
+      "en": "Builds that would not end or stop. A build now finishes and can be stopped even when another process gets in the way. (#2071, #2089)",
+      "zh": "编译结束不了或停不下来：即使有别的进程占着，编译现在也能结束、能停止。(#2071, #2089)"
+    },
+    {
+      "en": "Agent panel update. It moves to Synara 2.7.1: long chats use less memory and reconnecting is faster. (#2080)",
+      "zh": "Agent 面板升级到 Synara 2.7.1：长对话占用内存更少，重新连接更快。(#2080)"
+    },
+    {
+      "en": "Dark mode and window size. The slide editor, sheet headers and sample page stay readable, the engine arrow no longer shows a light square, and the window's minimum width follows the layout. (#2085, #2100, #2107)",
+      "zh": "深色模式和窗口：幻灯片编辑区、表格表头和示例网页看得清了，引擎箭头不再有浅色方块，窗口最小宽度跟着布局走。(#2085, #2100, #2107)"
+    },
+    {
+      "en": "Notes look and work the same everywhere. The source editor, LaTeX Visual, Markdown and the PDF share one note number and one card, with reply, resolve and open-panel, and clicking a number opens its card in place. (#2113)",
+      "zh": "批注在各处长得一样、用法一样：源码、LaTeX 可视化、Markdown 和 PDF 用同一种编号和同一张卡片，都能回复、完成和打开批注面板；点编号就地打开卡片。(#2113)"
+    },
+    {
+      "en": "Selected text. Markdown, the Agent panel, the LaTeX source and Visual editors and slide text draw a selection as the same rounded blue block as the PDF. The toolbar over a LaTeX Visual selection adds Annotate, Link, Heading level and Highlight. (#2040, #2042, #2110)",
+      "zh": "选中效果：Markdown、Agent 面板、LaTeX 源码和可视化编辑器以及幻灯片文字里的选中和 PDF 一样，是圆角蓝色色块。LaTeX 可视化编辑器的选中工具栏增加了批注、链接、标题级别和高亮。(#2040, #2042, #2110)"
+    },
+    {
+      "en": "Annotate selection in LaTeX Visual mode. Choosing it in the command menu for a .tex file in Visual mode now opens the note box. (#2114)",
+      "zh": "LaTeX 可视化模式里的“批注选中内容”：.tex 文件在可视化模式下，从命令菜单选它现在会打开批注框。(#2114)"
+    },
+    {
+      "en": "Tints in the slide editor and sheet headers. Under a tint or an installed theme, the slide editor and a sheet's row and column headers now take its colors. (#2117)",
+      "zh": "幻灯片编辑区和表格表头跟随主题色：使用有色主题或安装的主题时，幻灯片编辑区和表格的行号、列标现在用主题的颜色。(#2117)"
+    },
+    {
+      "en": "Slide selection box. When a side panel narrows the slide, the selection box now moves with it. (#2117)",
+      "zh": "幻灯片选中框：侧栏让幻灯片缩小时，选中框现在跟着移动。(#2117)"
+    },
+    {
+      "en": "Accent color in the Agent panel. The Git, pull request and confirmation buttons, checkboxes, task boxes and the install progress bar now use the accent color. (#2112)",
+      "zh": "Agent 面板使用强调色：Git、拉取请求和确认按钮，复选框、任务框和安装进度条现在都用强调色。(#2112)"
+    },
+    {
+      "en": "Outside edits to an open board. A change made to a board by another program or the Agent now shows on the open board and stays there when you keep drawing. (#2057)",
+      "zh": "打开着的画板遇到外部改动：其他程序或 Agent 对画板的修改现在会显示出来，继续画也不会丢掉。(#2057)"
+    },
+    {
+      "en": "Buttons under a leading HTML block. In a Markdown file that opens with an HTML block, the first click on a block button or a task checkbox now works. (#2066)",
+      "zh": "开头是 HTML 块的 Markdown 文件：块上的按钮和任务复选框现在第一次点击就有效。(#2066)"
+    },
+    {
+      "en": "Image widths on GitHub. A resized or aligned image in Markdown now keeps its size on GitHub. (#2061)",
+      "zh": "GitHub 上的图片宽度：在 Markdown 里调整过大小或对齐方式的图片，在 GitHub 上现在也保持这个宽度。(#2061)"
+    },
+    {
+      "en": "Resized images with & in them. An image whose address or text holds & or a quote no longer turns into raw markup after resizing. (#2050)",
+      "zh": "地址或文字里带 & 的图片：图片地址或说明文字里有 & 或引号时，调整大小后不会再变成一段原始标记。(#2050)"
+    },
+    {
+      "en": "Editing Markdown lists. Your blank lines between list items stay as you wrote them. (#2047)",
+      "zh": "编辑 Markdown 列表：列表项之间的空行保持你原来的写法。(#2047)"
+    },
+    {
+      "en": "Adding a web page to Papers. It now keeps the link, organisation authors and your existing citation key. (#2067)",
+      "zh": "把网页添加到论文库：现在会保留链接、机构作者和原有的引用名。(#2067)"
+    },
+    {
+      "en": "Agent panel buttons are green. In the light theme, Send, Stop and Resume use your accent color. (#2056)",
+      "zh": "Agent 面板的按钮是绿色的：浅色主题下，发送、停止和继续按钮用主题色。(#2056)"
+    },
+    {
+      "en": "Closing the Agent panel on the Mac. Its content now disappears together with the panel. (#2044)",
+      "zh": "Mac 上关闭 Agent 面板：里面的内容现在和面板一起消失。(#2044)"
+    },
+    {
+      "en": "Cancelling a changes export. Cancel now takes effect even while another program is starting. (#2051)",
+      "zh": "取消导出修改对比：即使这时有别的程序正在启动，取消也会立即生效。(#2051)"
+    },
+    {
+      "en": "The update notice. Each highlight reads as its own sentence. (#2031)",
+      "zh": "更新提示：每条重点现在单独成句。(#2031)"
+    }
+  ]
+}
