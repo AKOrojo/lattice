@@ -236,7 +236,7 @@ Click an image to see it larger, and click it again, click anywhere around it, p
 <h2 id="timed-drafting">Timed drafting<a class="anchor" href="#timed-drafting" aria-hidden="true">#</a></h2>
 <p>In the Mac app you can lock a file so that you can only write forward for a while.
 Choose <strong>Timed drafting…</strong> from the editor&#39;s <strong>⋯</strong> menu, the command palette (<strong>⌘K</strong>) or the <strong>Edit</strong> menu, pick 5 to 90 minutes or <strong>No time limit</strong>, and press <strong>Start</strong>.
-Writing begins at the caret, in any text file (<code>.tex</code>, <code>.md</code>, <code>.typ</code>, <code>.txt</code> and the rest); a Visual view or preview switches to the source until the session ends.</p>
+Writing begins at the caret, in any text file (<code>.tex</code>, <code>.md</code>, <code>.typ</code>, <code>.txt</code> and the rest); in a <code>.tex</code> file you can stay in the LaTeX Visual view, while the other Visual views and previews switch to the source until the session ends.</p>
 <p>While it runs:</p>
 <ul>
 <li>Typing, input methods, <strong>Return</strong> and pasting add text at the writing point. You can&#39;t delete, cut, undo, replace or change text already there. Reading, selecting, copying and finding work as usual.</li>
@@ -245,6 +245,7 @@ Writing begins at the caret, in any text file (<code>.tex</code>, <code>.md</cod
 <li>The status bar shows the time left (or the time written) and the words you have written. A Chinese character, an English word and a number each count as one; punctuation and LaTeX commands don&#39;t count.</li>
 <li>The file is saved every 5 seconds without building, and builds as usual once you stop typing.</li>
 </ul>
+<p>In the LaTeX Visual view, typing a bracket, <code>$</code>, <code>\begin</code> or <code>\item</code> adds only what you typed, without pairs or completions, <strong>Tab</strong> does nothing, and text can&#39;t be dragged.</p>
 <p><strong>End</strong> in the status bar finishes early, after you confirm. When the session ends you can edit again, and a card shows how much you wrote. Closing the file or quitting ends the session.</p>
 <h2 id="select-text-to-work-on-it">Select text to work on it<a class="anchor" href="#select-text-to-work-on-it" aria-hidden="true">#</a></h2>
 <p>Selecting text in the editor shows a small toolbar: <strong>Proofread</strong> (<code>⌘⌥P</code>), <strong>Polish</strong>, <strong>Rewrite with an instruction</strong> and <strong>Annotate</strong>. The first three ask the Agent for an edit with a reason for each change, which you accept or reject in place; <strong>Annotate</strong> leaves a note for later. See <a href="agent.html#work-with-it">The Agent</a>.</p>

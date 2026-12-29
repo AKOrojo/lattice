@@ -237,7 +237,7 @@ main.home-page ul li a:first-child:hover { text-decoration: underline; }
 <h2 id="限时起草">限时起草<a class="anchor" href="#限时起草" aria-hidden="true">#</a></h2>
 <p>在 Mac 版里，你可以把一个文件锁成“一段时间内只能往后写”。
 从编辑器的 <strong>⋯</strong> 菜单、命令面板（<strong>⌘K</strong>）或<strong>编辑</strong>菜单选<strong>限时起草…</strong>，选 5 到 90 分钟或<strong>不限时</strong>，点<strong>开始</strong>。
-从光标处开始写，任何文字文件（<code>.tex</code>、<code>.md</code>、<code>.typ</code>、<code>.txt</code> 等）都可以；正在用可视化视图或预览时会先切到源码，结束后切回。</p>
+从光标处开始写，任何文字文件（<code>.tex</code>、<code>.md</code>、<code>.typ</code>、<code>.txt</code> 等）都可以；<code>.tex</code> 文件可以直接在 LaTeX 可视化视图里写，其他可视化视图和预览会先切到源码，结束后切回。</p>
 <p>起草期间：</p>
 <ul>
 <li>打字、输入法、<strong>回车</strong>和粘贴会把文字加在写入点。不能删除、剪切、撤销、替换或改动已经写下的字。查看、选中、复制和查找照常。</li>
@@ -246,6 +246,7 @@ main.home-page ul li a:first-child:hover { text-decoration: underline; }
 <li>状态栏显示剩余时间（不限时则显示已写时间）和这次写的字数。一个汉字、一个英文词、一个数字各算一字，标点和 LaTeX 命令不算。</li>
 <li>每 5 秒存一次盘，不触发编译；停止打字后照常编译。</li>
 </ul>
+<p>在 LaTeX 可视化视图里起草时，输入括号、<code>$</code>、<code>\begin</code> 或 <code>\item</code> 只写下你打的字，不自动配对、不弹补全，<strong>Tab</strong> 不起作用，也不能拖放文字。</p>
 <p>点状态栏的<strong>结束</strong>并确认，可以提前结束。结束后恢复编辑，卡片显示写了多少。关闭文件或退出应用也会结束起草。</p>
 <h2 id="选中文字再处理">选中文字再处理<a class="anchor" href="#选中文字再处理" aria-hidden="true">#</a></h2>
 <p>在编辑器里选中文字，会出现一个小工具栏：<strong>校对</strong>（<code>⌘⌥P</code>）、<strong>润色</strong>、<strong>按指令改写</strong> 和 <strong>批注</strong>。前三个让 AI 助手给出修改，每处都附带理由，你在原处接受或拒绝；<strong>批注</strong> 留下一条之后再处理的意见。见 <a href="agent.html#%E4%BD%BF%E7%94%A8">AI 助手</a>。</p>
