@@ -35,7 +35,9 @@ function semanticJSON(node: JSONContent): unknown {
   const content: unknown[] = [];
   let children = node.content ?? [];
   if (TEXTBLOCKS.has(node.type ?? "")) {
-    while (lostBreak(children.at(-1)?.type, children.at(-1)?.attrs?.markup)) children = children.slice(0, -1);
+    for (let last = children.at(-1); last && lostAtLineEnd(last.type, last.attrs?.markup, last.text, last.marks?.map((mark) => mark.type)); last = children.at(-1)) {
+      children = children.slice(0, -1);
+    }
   }
   for (const child of children) {
     const value = semanticJSON(child) as { text?: string; marks?: unknown } | null;
@@ -61,9 +63,13 @@ function semanticJSON(node: JSONContent): unknown {
 
 const TEXTBLOCKS = new Set(["paragraph", "heading"]);
 
-/** A break ending a line has no Markdown form, unless written as `<br>`. */
-export function lostBreak(type: string | undefined, markup: unknown): boolean {
-  return type === "hardBreak" && !String(markup ?? "").startsWith("<");
+/** Marks under which even spaces are written. */
+const HOLDS_SPACE = new Set(["code", "latticeColor", "latticeHtmlTag", "latticeSource"]);
+
+/** Spaces and breaks ending a line have no Markdown form, unless a break is written as `<br>`. */
+export function lostAtLineEnd(type: string | undefined, markup: unknown, text: string | undefined, marks: readonly string[] = []): boolean {
+  if (type === "hardBreak") return !String(markup ?? "").startsWith("<");
+  return type === "text" && /^[ \t]+$/.test(text ?? "") && !marks.some((name) => HOLDS_SPACE.has(name));
 }
 
 /**
