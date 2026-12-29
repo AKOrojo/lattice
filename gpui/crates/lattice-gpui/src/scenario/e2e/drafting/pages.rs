@@ -69,12 +69,12 @@ impl Run {
         .await;
         self.real_time(cx, Duration::from_millis(500), "the page reports its caret")
             .await;
-        self.draft_one(cx, &panel, "X").await?;
+        let words = self.draft_one(cx, &panel, "X").await?;
         let paged = self.editor_text(cx, &panel);
         steps.check(
-            "drafting: a start from the preview writes at the page's caret",
-            paged == "First lineX\n\nSecond line\n",
-            json!({ "text": paged }),
+            "drafting: a start from the preview writes at the page's caret, and counts it",
+            paged == "First lineX\n\nSecond line\n" && words == Some(1),
+            json!({ "text": paged, "words": words }),
         );
 
         self.show_view(cx, &panel, DocumentView::Split)?;
@@ -129,23 +129,26 @@ impl Run {
         })
     }
 
-    /// Start a draft, type `text` and end it.
+    /// Start a draft, type `text` and end it as the End button does; the words it counted.
     async fn draft_one(
         &self,
         cx: &mut AsyncApp,
         panel: &Entity<EditorPanel>,
         text: &str,
-    ) -> Result<()> {
+    ) -> Result<Option<usize>> {
         self.with_window(cx, |_, window, cx| {
             panel.update(cx, |panel, cx| panel.start_draft(5, window, cx))
         })?;
         self.flushed(cx).await;
         self.type_text(cx, text).await?;
-        self.flushed(cx).await;
+        // Ended at once: the page still holds what it has not published.
         self.with_window(cx, |_, window, cx| {
-            panel.update(cx, |panel, cx| panel.finish_draft(window, cx))
+            panel.update(cx, |panel, cx| panel.request_end(false, window, cx))
         })?;
-        self.flushed(cx).await;
-        Ok(())
+        self.wait_for(cx, Duration::from_secs(10), |_, cx| {
+            !panel.read(cx).drafting(cx)
+        })
+        .await;
+        Ok(cx.update(|cx| panel.read(cx).drafted_words()))
     }
 }

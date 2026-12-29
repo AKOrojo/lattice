@@ -19,9 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use editor::{
-    Editor, EditorSettings, MultiBufferOffset, SelectionEffects, actions::ConfirmCompletion,
-};
+use editor::{Editor, EditorSettings, SelectionEffects, actions::ConfirmCompletion};
 use gpui::{
     App, BorrowAppContext as _, Bounds, Context, DispatchPhase, ElementInputHandler, Entity,
     EntityId, EntityInputHandler, FocusHandle, Global, MouseButton, MouseDownEvent, MouseMoveEvent,

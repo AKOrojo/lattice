@@ -44,8 +44,9 @@ import { TableControls } from "./views/table-controls";
 import { EngineChrome, EngineFindBar, createChrome } from "./chrome/engine-chrome";
 import { watchPointerHold, type PointerHold } from "../../../lib/pointer-hold";
 import { CANONICAL } from "./canonical-meta";
+import { caretRowColumn } from "./draft-caret";
 import { draftHost } from "./draft-host";
-import { draftLockExtension, lineBefore, lineIsEmpty } from "./draft-lock";
+import { draftLockExtension } from "./draft-lock";
 import type { DraftPoint } from "./draft-publication";
 import { replaceDocument } from "./replace-document";
 import "./lattice-visual-editor.css";
@@ -142,9 +143,8 @@ function reportSelection(host: Host) {
   if (!editor || editor.isDestroyed) return;
   const { selection } = editor.state;
   if (props.onCaretChange && !host.dirty) {
-    // An empty line has no source of its own: the end of the line above stands for it.
-    const above = selection.empty && lineIsEmpty(editor.state.doc, selection.head) ? lineBefore(editor.state.doc, selection.head) : null;
-    const caret = sourceMapOf(host)?.positionToRowColumn(selection.head) ?? (above == null ? undefined : sourceMapOf(host)?.positionToRowColumn(above));
+    const map = sourceMapOf(host);
+    const caret = map && caretRowColumn(editor.state.doc, map, selection.head);
     const key = caret ? caret.join(":") : "";
     if (caret && key !== host.reported.caret) {
       host.reported.caret = key;
@@ -192,7 +192,11 @@ function publishPending(host: Host, allowDuringComposition = false): boolean {
     console.warn("[lattice-visual-editor] not publishing an unwritable document", error);
     return true;
   }
-  if (result.text === host.accepted) return true;
+  if (result.text === host.accepted) {
+    // A new empty line writes nothing, but the caret moved onto it.
+    reportSelection(host);
+    return true;
+  }
   if (host.publish(result.text, host.accepted)) {
     host.accepted = result.text;
     host.baseline = adoptNodes(result.baseline, editor.state.doc);
@@ -471,6 +475,10 @@ export function LatticeVisualMarkdownEditor(props: VisualMarkdownEditorProps): J
     enter: (editor, paragraph) => {
       const served = hostOf<Host>(editor);
       if (served) draftSide.enter(served, paragraph);
+    },
+    unwritten: (editor, doc) => {
+      const served = hostOf<Host>(editor);
+      return Boolean(served && draftSide.unwritten(served, doc));
     },
   })));
   const [reading] = useState(() => () => readingExtensions(labels, ime));

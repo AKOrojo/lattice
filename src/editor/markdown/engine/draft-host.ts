@@ -8,6 +8,7 @@ import type { Node as PmNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import type { VisualMarkdownEditorProps } from "../visual-editor-props";
 import { CANONICAL } from "./canonical-meta";
+import { blockAbove, caretOffset, heldEmptyLine } from "./draft-caret";
 import { draftKey, inTable, lineBefore, lineIsEmpty, lockDraft, showsSame, withoutEmptyLine } from "./draft-lock";
 import { addAt, asMarkdown, draftChange, draftMarkdown, draftPosition, type DraftPoint, type DraftWrite } from "./draft-publication";
 import { adoptNodes, openMarkdown, type MarkdownBaseline } from "./markdown-document";
@@ -34,14 +35,6 @@ type Surroundings<Host> = {
   published: (host: Host) => void;
 };
 
-/** Nothing follows `pos` in its top-level block, and that block is not code, whose blank lines are its own. */
-function endsItsBlock(doc: PmNode, pos: number): boolean {
-  const $pos = doc.resolve(pos);
-  if ($pos.parent.type.spec.code || $pos.pos !== $pos.end()) return false;
-  for (let depth = $pos.depth; depth > 1; depth -= 1) if ($pos.after(depth) !== $pos.end(depth - 1)) return false;
-  return true;
-}
-
 export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
   /** Put the writing point at Markdown offset `at` and the caret on it. */
   function place(host: Host, at: number) {
@@ -50,23 +43,36 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     const { state } = editor;
     const pos = draftPosition(state.doc, around.sourceMap(host), at);
     const transaction = state.tr.setMeta(CANONICAL, true).setMeta("addToHistory", false);
-    let { doc } = state;
-    let caret = pos;
+    const map = around.sourceMap(host);
     const { from, empty } = state.selection;
-    if (empty && lineIsEmpty(doc, from) && lineBefore(doc, from) === pos) {
+    let caret = pos;
+    // What the file holds, and where in it the writing point is, when the caret's line is not in it.
+    let written: { doc: PmNode; pos: number } | null = null;
+    const onEmpty = empty && lineIsEmpty(state.doc, from);
+    const held = onEmpty && map != null && heldEmptyLine(state.doc, map, from) && caretOffset(state.doc, map, from) === at;
+    const stripped = onEmpty && !held && (lineBefore(state.doc, from) === pos || (map && caretOffset(state.doc, map, from) === at))
+      ? withoutEmptyLine(state.doc, from) : null;
+    if (held) {
+      caret = from;
+      written = { doc: state.doc, pos: from };
+    } else if (stripped) {
       // The writer stands on a new line under the point: what is typed goes there.
-      doc = withoutEmptyLine(doc, from) ?? doc;
-      if (doc !== state.doc) caret = from;
-    } else if (at > 0 && endsItsBlock(doc, pos) && /\n\r?$/.test(host.accepted.slice(0, at)) && /^(\r?\n|$)/.test(host.accepted.slice(at))) {
+      caret = from;
+      written = { doc: stripped.doc, pos: stripped.at };
+    } else if (map && /\n\r?$/.test(host.accepted.slice(0, at)) && /^(\r?\n|$)/.test(host.accepted.slice(at))) {
       // Started on a blank line of the source, which the page does not draw: show it.
-      const $pos = doc.resolve(pos);
-      const after = $pos.depth ? $pos.after(1) : pos;
-      transaction.insert(after, state.schema.nodes.paragraph!.create());
-      caret = after + 1;
+      const above = blockAbove(state.doc, map, (_, end) => end <= at);
+      if (above && !host.accepted.slice(above.end, at).trim()) {
+        let after = 0;
+        for (let child = 0; child <= above.child; child += 1) after += state.doc.child(child).nodeSize;
+        transaction.insert(after, state.schema.nodes.paragraph!.create());
+        caret = after + 1;
+        written = { doc: state.doc, pos: after };
+      }
     }
     transaction.setSelection(TextSelection.create(transaction.doc, caret));
     editor.view.dispatch(lockDraft(transaction, caret).scrollIntoView());
-    host.draft = { at, doc: caret === pos ? editor.state.doc : doc, pos };
+    host.draft = { at, ...(written ?? { doc: editor.state.doc, pos }) };
   }
 
   /** Publish drafted Markdown; the document is read again only where it would look different. */
@@ -102,8 +108,13 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
       if (!showsSame(draft.doc, editor.state.doc)) reload(host);
       return true;
     }
-    const written = draftMarkdown(host.accepted, baseline, editor.state.doc, pos, draft.at, change);
+    const written = draftMarkdown(host.accepted, baseline, editor.state.doc, pos, draft, change);
     return written ? commit(host, written) : true;
+  }
+
+  /** The caret's line was made since the last publication, so the file holds none of it. */
+  function unwritten(host: Host, doc: PmNode) {
+    return Boolean(host.draft && draftChange(host.draft, doc)?.breaks);
   }
 
   /** A new line with nothing typed on it yet: an empty one, or a line break just made. */
@@ -175,5 +186,5 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     editor.view.dispatch(lockDraft(editor.state.tr, null));
   }
 
-  return { place, publish, enter, paste, reconcile, sync };
+  return { place, publish, enter, paste, reconcile, sync, unwritten };
 }

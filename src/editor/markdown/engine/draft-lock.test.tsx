@@ -12,6 +12,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isAccent } from "../../draft-accent";
 import { draftKey, showsSame } from "./draft-lock";
 import { LatticeVisualMarkdownEditor } from "./lattice-visual-editor";
 import { openMarkdown } from "./markdown-document";
@@ -23,7 +24,7 @@ afterEach(cleanup);
 
 /** Blocks the serializer would reflow or restyle if it rewrote them. */
 const DOCUMENT = "# Notes on *drift*\n\nA paragraph that the author\nwrapped by hand, with **[a link](u)** in it.\n\n* first item\n* second item\n\n```py\nx = 1\n```\n\n| a | b |\n|---|---|\n| c | d |\n\n> quoted words\n\n- parent\n  - child\n\nLast line, 最后一行。\n";
-const POINTS = ["by hand", "in it.", "first item", "x = 1", "| c ", "最后一行。", "Notes on", "quoted words", "second item", "- parent"].map((mark) => DOCUMENT.indexOf(mark) + mark.length);
+const POINTS = ["by hand", "in it.", "first item", "x = 1", "| c", "最后一行。", "Notes on", "quoted words", "second item", "- parent"].map((mark) => DOCUMENT.indexOf(mark) + mark.length);
 
 const LETTERS = /[a-z中文好é]/g;
 const word = fc.stringMatching(/^[a-z]{1,4}$/);
@@ -32,6 +33,7 @@ const action = fc.oneof(
   { weight: 3, arbitrary: fc.record({ kind: fc.constant("enter" as const), shift: fc.boolean() }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("compose" as const), text: fc.constantFrom("中", "文好", "中文") }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("paste" as const), text: fc.constantFrom("pasted", "two\nlines", "\n\n- list\n", "**bold**") }) },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("accent" as const) }) },
   { weight: 2, arbitrary: fc.record({ kind: fc.constant("refused" as const), how: fc.constantFrom("Backspace", "Delete", "cut", "deleteRange", "selectAll", "bold", "join") }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("chosen" as const), text: fc.constantFrom("中文", "文好") }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("caret" as const), at: fc.nat(200) }) },
@@ -40,33 +42,43 @@ const action = fc.oneof(
 
 type Action = typeof action extends fc.Arbitrary<infer Value> ? Value : never;
 
-function run(start: number) {
-  const file = { text: DOCUMENT, at: start };
+const steps = (item: fc.Arbitrary<Action>) => fc.array(fc.tuple(item, fc.boolean()), { minLength: 1, maxLength: 14 });
+
+/** A draft from `start`, or a page still being read when `start` is null. */
+function run(start: number | null, document = DOCUMENT) {
+  const file = { text: document, at: start ?? 0 };
+  let locked = start != null;
+  let caret = [0, 0];
   const violations: string[] = [];
   let typed = "";
   let flush: () => boolean = () => true;
   // What the native owner does with `md:change`: the addition goes to its own writing point,
   // which a collaborator's text may have moved since the page's `expected`.
   const publish = (next: string, expected: string, draft = { at: -1, replaced: "" }) => {
+    if (!locked) {
+      file.text = next;
+      return true;
+    }
     const { at, replaced } = draft;
     const head = expected.slice(0, at - replaced.length);
     const tail = expected.slice(at);
     const stale = expected !== file.text;
     const from = file.at - replaced.length;
-    if (at < 0 || (!stale && at !== file.at) || file.text.slice(from, file.at) !== replaced || !next.startsWith(head) || !next.endsWith(tail)) {
-      violations.push(JSON.stringify({ head, tail, next }));
+    const written = next.slice(head.length, next.length - tail.length);
+    if (at < 0 || (replaced && !isAccent(replaced, written)) || (!stale && at !== file.at) || file.text.slice(from, file.at) !== replaced || !next.startsWith(head) || !next.endsWith(tail)) {
+      violations.push(JSON.stringify({ at, fileAt: file.at, replaced, stale, was: file.text.slice(from, file.at), next: next.slice(at - 12, at + 12) }));
       return false;
     }
-    const added = next.slice(head.length, next.length - tail.length);
-    file.text = file.text.slice(0, from) + added + file.text.slice(file.at);
-    file.at = from + added.length;
+    file.text = file.text.slice(0, from) + written + file.text.slice(file.at);
+    file.at = from + written.length;
     return true;
   };
   const view = () => (
     <LatticeVisualMarkdownEditor
       text={file.text}
       activePath="notes.md"
-      draft={{ at: file.at, onRefused: () => undefined }}
+      draft={locked ? { at: file.at, onRefused: () => undefined } : undefined}
+      onCaretChange={(row, column) => { caret = [row, column]; }}
       onChangeMarkdown={publish}
       onFlushPendingChange={(next) => { if (next) flush = next; }}
       onUndo={() => true}
@@ -75,9 +87,21 @@ function run(start: number) {
   );
   const { rerender } = render(view());
   const { editor } = screen.getByRole("textbox", { name: "Markdown document editor" }) as HTMLElement & { editor: Editor };
+  /**
+   * Whether the page and the file must read alike: plain words at a line's end. Mid-line, a new line
+   * takes the rest of the line out of its heading or list, as in the source editor.
+   */
+  let plain = start == null || document[start] === "\n";
+  const unlike: string[] = [];
   const settle = async () => {
     await act(async () => {
+      const shown = editor?.state.doc;
+      const before = file.text;
       flush();
+      if (plain && shown && locked && file.text !== before) {
+        const opened = openMarkdown(file.text, editor.schema, {});
+        if ("unavailable" in opened || !showsSame(opened.doc, shown)) unlike.push(file.text);
+      }
       // The host hands its new text back, as the app does.
       rerender(view());
       await Promise.resolve();
@@ -87,8 +111,30 @@ function run(start: number) {
     const event = new KeyboardEvent("keydown", { key: name, shiftKey });
     editor.view.someProp("handleKeyDown", (handle) => handle(editor.view, event));
   };
+  /** Start drafting at the caret the host was told. */
+  const lock = async () => {
+    await settle();
+    const lines = file.text.split("\n").slice(0, caret[0]);
+    file.at = lines.reduce((sum, line) => sum + line.length + 1, 0) + caret[1]!;
+    locked = true;
+    await settle();
+  };
+  /** A held key's accent takes the place of the letter before the caret. */
+  const accent = (letter: string) => {
+    const { view: page } = editor;
+    const pos = page.state.selection.from;
+    const start = page.domAtPos(pos - 1);
+    const end = page.domAtPos(pos);
+    const event = new InputEvent("beforeinput", { inputType: "insertReplacementText", data: letter, cancelable: true, bubbles: true });
+    Object.defineProperty(event, "getTargetRanges", { value: () => [{ startContainer: start.node, startOffset: start.offset, endContainer: end.node, endOffset: end.offset }] });
+    page.dom.dispatchEvent(event);
+    page.someProp("handleTextInput", (handle) => handle(page, pos - 1, pos, letter, () => page.state.tr));
+  };
   const step = (item: Action) => {
     const { view: page } = editor;
+    // Typed Markdown means more in the file than the letters on the page, and a
+    // collaborator's text is in the file before it is on the page.
+    plain &&= item.kind !== "collaborator" && !("text" in item && !/^[a-z中文好é]*$/.test(item.text));
     if (item.kind === "type") {
       for (const character of item.text) {
         key(character);
@@ -138,6 +184,10 @@ function run(start: number) {
       } else {
         key(item.how);
       }
+    } else if (item.kind === "accent") {
+      step({ kind: "type", text: "e" });
+      accent("é");
+      typed = `${typed.slice(0, -1)}é`;
     } else if (item.kind === "caret") {
       const at = Math.min(item.at + 1, page.state.doc.content.size - 1);
       page.dispatch(page.state.tr.setSelection(TextSelection.near(page.state.doc.resolve(at))));
@@ -163,13 +213,14 @@ function run(start: number) {
     const $pos = editor.state.doc.resolve(pos);
     return $pos.parent.content.size === 0 || $pos.nodeBefore?.type.name === "hardBreak";
   };
-  return { file, violations, settle, step, typed: () => typed, readsBack, waiting, rows, editor };
+  return { file, violations, unlike, settle, step, lock, typed: () => typed, readsBack, waiting, rows, editor };
 }
 
 describe("drafting in the visual page", () => {
   it("only ever adds at the writing point", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.constantFrom(...POINTS), fc.array(fc.tuple(action, fc.boolean()), { minLength: 1, maxLength: 14 }), async (start, actions) => {
+      // Half the runs type plain words only, so the page and the file can be compared throughout.
+      fc.asyncProperty(fc.constantFrom(...POINTS), fc.oneof(steps(action), steps(action.filter((item) => item.kind !== "collaborator" && !("text" in item && !/^[a-z中文好é]*$/.test(item.text))))), async (start, actions) => {
         cleanup();
         const draft = run(start);
         await draft.settle();
@@ -179,10 +230,12 @@ describe("drafting in the visual page", () => {
           expect(draft.rows()).toBe(rows);
           if (pause) await draft.settle();
           expect(draft.violations).toEqual([]);
+          expect(draft.unlike).toEqual([]);
         }
         await draft.settle();
         await draft.settle();
         expect(draft.violations).toEqual([]);
+        expect(draft.unlike).toEqual([]);
         if (!draft.waiting()) expect([draft.readsBack(), draft.file.text]).toEqual([true, draft.file.text]);
         // A line break inside a paragraph never ends one.
         if (!draft.typed().includes("\\")) expect(draft.file.text).not.toMatch(/\\\n(\n|$)/);
@@ -194,4 +247,85 @@ describe("drafting in the visual page", () => {
       { seed: 0x4c41_5454, numRuns: 150 },
     );
   }, 120_000);
+});
+
+/** The review's cases: each starts where the reader's caret is, as the app does. */
+describe("where a draft starts, and what it writes there", () => {
+  type Page = ReturnType<typeof run>;
+  const drafted = async (document: string, caret: (editor: Editor) => number, act_: (page: Page) => void) => {
+    const page = run(null, document);
+    await page.settle();
+    act(() => { const at = caret(page.editor); page.editor.commands.setTextSelection(at); });
+    await page.lock();
+    act(() => act_(page));
+    await page.settle();
+    await page.settle();
+    expect(page.violations).toEqual([]);
+    return page.file.text;
+  };
+  const endOfFirst = (editor: Editor) => editor.state.doc.child(0).nodeSize - 1;
+  const type = (text: string): Action => ({ kind: "type", text });
+  const enter: Action = { kind: "enter", shift: false };
+
+  it.each([
+    ["a table", "| a |\n| --- |\n| b |"],
+    ["code", "```py\nx = 1\n```"],
+    ["a formula", "$$\nx\n$$"],
+    ["a rule", "---"],
+  ])("writes under %s on an empty line below it", async (_, block) => {
+    for (const rest of ["", "\n\nafter"]) {
+      cleanup();
+      const written = await drafted(`intro\n\n${block}${rest}\n`, (editor) => {
+        const at = editor.state.doc.child(0).nodeSize + editor.state.doc.child(1).nodeSize;
+        editor.commands.insertContentAt(at, { type: "paragraph" });
+        return at + 1;
+      }, (page) => page.step(type("new")));
+      expect(written).toBe(`intro\n\n${block}\n\nnew${rest}\n`);
+    }
+  });
+
+  it.each(["*drift*", "**drift**", "`drift`", "[drift](u)"])("writes after a line's closing %s", async (end) => {
+    const written = await drafted(`say ${end}\n`, endOfFirst, (page) => { page.step(enter); page.step(type("next")); });
+    expect(written).toBe(`say ${end}\n\nnext\n`);
+  });
+
+  it.each(["## Title", "- item", "**bold**"])("writes %s after Enter as typed", async (text) => {
+    const written = await drafted("intro\n", endOfFirst, (page) => { page.step(enter); page.step(type(text)); });
+    expect(written).toBe(`intro\n\n${text}\n`);
+  });
+
+  it.each(["| a |\n| --- |\n| b |", "$$\nx\n$$", "---"])("writes on the source's blank line under %s", async (block) => {
+    const page = run(`intro\n\n${block}\n\n`.length, `intro\n\n${block}\n\n`);
+    await page.settle();
+    act(() => page.step(type("new")));
+    // Shown under the block from the start, not inside it.
+    expect(page.editor.state.doc.lastChild!.textContent).toBe("new");
+    await page.settle();
+    expect(page.file.text).toBe(`intro\n\n${block}\n\nnew`);
+  });
+
+  it("swaps the letter a held key accents", async () => {
+    const written = await drafted("intro\n", endOfFirst, (page) => { page.step(enter); page.step(type("caf")); page.step({ kind: "accent" }); });
+    expect(written).toBe("intro\n\ncafé\n");
+  });
+
+  it("keeps a heading on one line", async () => {
+    const written = await drafted("# Title\n", endOfFirst, (page) => { page.step({ kind: "enter", shift: true }); page.step(type("s")); });
+    expect(written).toBe("# Titles\n");
+  });
+
+  it("writes inside a code block from its last line's end", async () => {
+    const written = await drafted("```py\nx = 1\n```\n", endOfFirst, (page) => page.step(type("y")));
+    expect(written).toBe("```py\nx = 1y\n```\n");
+  });
+
+  it.each([true, false])("does not leave a code block, as Shift+Enter would (%s)", async (shift) => {
+    const written = await drafted("```py\nx = 1\n```\n", endOfFirst, (page) => { page.step({ kind: "enter", shift }); page.step(type("y")); });
+    expect(written).toBe(shift ? "```py\nx = 1y\n```\n" : "```py\nx = 1\ny\n```\n");
+  });
+
+  it("stays in an empty item the file already holds", async () => {
+    const written = await drafted("- one\n- \n", (editor) => editor.state.doc.content.size - 3, (page) => { page.step(enter); page.step(type("two")); });
+    expect(written).toBe("- one\n- two\n");
+  });
 });
