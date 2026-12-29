@@ -9,7 +9,7 @@ use super::{EditorPanel, NOTICE, State};
 use crate::editor_panel::latex_input;
 
 #[derive(Clone, Copy)]
-pub(super) enum Refused {
+pub(crate) enum Refused {
     Delete,
     Cut,
     Undo,
