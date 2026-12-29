@@ -120,12 +120,18 @@ impl EditorPanel {
                 self.page_draft_refused("undo", cx)
             }
             MarkdownEvent::Draft(event) => self.on_page_draft(event, window, cx),
-            MarkdownEvent::Undo => self
-                .editor
-                .update(cx, |editor, cx| editor.undo(&Undo, window, cx)),
-            MarkdownEvent::Redo => self
-                .editor
-                .update(cx, |editor, cx| editor.redo(&Redo, window, cx)),
+            MarkdownEvent::Undo => {
+                if !self.review_undo(cx) {
+                    self.editor
+                        .update(cx, |editor, cx| editor.undo(&Undo, window, cx));
+                }
+            }
+            MarkdownEvent::Redo => {
+                if !self.review_redo(cx) {
+                    self.editor
+                        .update(cx, |editor, cx| editor.redo(&Redo, window, cx));
+                }
+            }
             MarkdownEvent::ViewInSource(offset) => self.view_in_source(*offset, window, cx),
             MarkdownEvent::OpenPath(path) => {
                 cx.emit(EditorPanelEvent::OpenFile { path: path.clone() })
@@ -207,9 +213,11 @@ impl EditorPanel {
                     editor.edit([(range, insert)], cx)
                 });
             });
+            self.review_marks.page_edit = Some(self.buffer.read(cx).version());
             return;
         };
         self.take_grouped_page_edit(range, insert, join, window, cx);
+        self.review_marks.page_edit = Some(self.buffer.read(cx).version());
     }
 
     /// Show the source, the caret at a UTF-16 `offset` of the file, centred.

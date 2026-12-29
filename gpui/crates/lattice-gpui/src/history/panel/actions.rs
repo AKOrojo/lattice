@@ -14,11 +14,14 @@ use lattice_ui::components::ToastLevel;
 use crate::settings::localized::LocalizedPlaceholder as _;
 use crate::{
     confirm::{self, Confirm},
-    history::messages,
+    history::{messages, review_mode::store},
     notices::{self, Notice},
 };
 
 use super::HistoryPanel;
+
+/// Files a restore put back, each with its text now; none for one it removed.
+type Restored = Vec<(String, Option<String>)>;
 
 impl HistoryPanel {
     /// Ask `question`, and on OK run `then` on the panel.
@@ -57,18 +60,36 @@ impl HistoryPanel {
         work: impl FnOnce(&Path) -> Result<(String, bool), String> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.run_restoring(
+            move |root| work(root).map(|(message, changed)| (message, changed, Vec::new())),
+            cx,
+        );
+    }
+
+    /// [`Self::run_action`] for work that restores files: what it put back is
+    /// another version, not a change to review.
+    fn run_restoring(
+        &mut self,
+        work: impl FnOnce(&Path) -> Result<(String, bool, Restored), String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let Some(root) = self.root.clone() else {
             return;
         };
         self.versions.busy = true;
         cx.notify();
-        let run = cx.background_executor().spawn(async move { work(&root) });
+        let work_root = root.clone();
+        let run = cx
+            .background_executor()
+            .spawn(async move { work(&work_root) });
         cx.spawn(async move |this, cx| {
             let outcome = run.await;
             this.update(cx, |this, cx| {
                 this.versions.busy = false;
                 match outcome {
-                    Ok((message, changed)) => {
+                    Ok((message, changed, restored)) => {
+                        store::store(cx)
+                            .update(cx, |store, cx| store.restored(&root, restored, cx));
                         notices::show(Notice::new(ToastLevel::Success, message), cx);
                         if changed {
                             cx.emit(super::HistoryEvent::Restored);
@@ -126,6 +147,13 @@ impl HistoryPanel {
         );
     }
 
+    /// The files of the open project that Track changes follows.
+    fn reviewed_paths(&self, cx: &mut Context<Self>) -> Vec<String> {
+        self.root.as_ref().map_or_else(Vec::new, |root| {
+            store::store(cx).read(cx).tracked_paths(root)
+        })
+    }
+
     pub(in crate::history) fn restore_file(
         &mut self,
         hash: String,
@@ -152,10 +180,15 @@ impl HistoryPanel {
                 if this.waits_for_draft(Some(&path), cx) {
                     return;
                 }
-                this.run_action(
+                this.run_restoring(
                     move |root| {
                         lattice_core::git::restore_file(root, &hash, &path)?;
-                        Ok((t!("Restored {path}.", path = &path), true))
+                        let restored = lattice_core::git::restored_files(
+                            root,
+                            &hash,
+                            std::slice::from_ref(&path),
+                        );
+                        Ok((t!("Restored {path}.", path = &path), true, restored))
                     },
                     cx,
                 );
@@ -183,10 +216,25 @@ impl HistoryPanel {
                     return;
                 }
                 let hash = hash.clone();
-                this.run_action(
+                let mut paths = this.reviewed_paths(cx);
+                this.run_restoring(
                     move |root| {
+                        // One already missing was not removed by this restore.
+                        let existed: Vec<String> = paths
+                            .iter()
+                            .filter(|path| root.join(path).exists())
+                            .cloned()
+                            .collect();
                         lattice_core::git::restore_project(root, &hash)?;
-                        Ok((t!("Project restored.").into(), true))
+                        // What the restore brought back is followed too.
+                        if let Ok((files, _)) = lattice_core::project::tracked_files(root) {
+                            paths.extend(files.into_keys());
+                        }
+                        paths.sort();
+                        paths.dedup();
+                        let mut restored = lattice_core::git::restored_files(root, &hash, &paths);
+                        restored.retain(|(path, text)| text.is_some() || existed.contains(path));
+                        Ok((t!("Project restored.").into(), true, restored))
                     },
                     cx,
                 );
@@ -223,15 +271,27 @@ impl HistoryPanel {
                     return;
                 };
                 let (id, only) = (id.clone(), only.clone());
+                let work_root = root.clone();
                 let run = cx.background_executor().spawn(async move {
-                    lattice_core::project::revert(&root, &id, only.as_deref()).map(|_| ())
+                    // What the revert wrote, not the disk as it is by now.
+                    lattice_core::project::revert(&work_root, &id, only.as_deref()).map(|record| {
+                        record
+                            .changes
+                            .into_iter()
+                            .map(|change| (change.path, change.after))
+                            .collect::<Restored>()
+                    })
                 });
                 cx.spawn(async move |this, cx| {
                     let outcome = run.await;
                     this.update(cx, |this, cx| {
                         match outcome {
                             Err(error) => notices::error(t!("History"), error, cx),
-                            Ok(()) => cx.emit(super::HistoryEvent::Restored),
+                            Ok(restored) => {
+                                store::store(cx)
+                                    .update(cx, |store, cx| store.restored(&root, restored, cx));
+                                cx.emit(super::HistoryEvent::Restored);
+                            }
                         }
                         this.reload(cx);
                     })

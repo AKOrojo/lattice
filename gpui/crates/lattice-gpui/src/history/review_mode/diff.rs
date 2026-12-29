@@ -18,6 +18,11 @@ use std::ops::Range;
 
 use similar::{Algorithm, DiffTag, capture_diff_slices};
 
+mod steps;
+mod typing;
+pub use steps::{State, Steps};
+pub use typing::{TypingRun, base_beside};
+
 /// `base[base_from..base_to]` became `current[from..to]`. Either side may be
 /// empty, never both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,11 +303,6 @@ pub fn reject_edit(base: &str, hunk: &Hunk) -> Edit {
     }
 }
 
-/// The edits that put every hunk back as the base has it: Reject all.
-pub fn reject_all_edits(base: &str, hunks: &[Hunk]) -> Vec<Edit> {
-    hunks.iter().map(|hunk| reject_edit(base, hunk)).collect()
-}
-
 /// `text` with `edits` (in its offsets, in order, not overlapping) made.
 pub fn apply(text: &str, edits: &[Edit]) -> String {
     let mut out = String::with_capacity(text.len());
@@ -345,11 +345,7 @@ pub fn advanced_base(base: &str, hunks: &[Hunk], remote: &[Edit]) -> (String, bo
         }
         (at as isize + delta) as usize
     };
-    let touched = remote.iter().any(|edit| {
-        hunks
-            .iter()
-            .any(|hunk| edit.range.start <= hunk.to && edit.range.end >= hunk.from)
-    });
+    let touched = touches(hunks, remote);
     let mut mapped: Vec<Edit> = remote
         .iter()
         .map(|edit| {
@@ -383,11 +379,93 @@ pub fn edits_between(before: &str, after: &str) -> Vec<Edit> {
         .collect()
 }
 
+fn touches(hunks: &[Hunk], edits: &[Edit]) -> bool {
+    edits.iter().any(|edit| {
+        hunks
+            .iter()
+            .any(|hunk| edit.range.start <= hunk.to && edit.range.end >= hunk.from)
+    })
+}
+
+/// The bytes the two have in common from their start.
+fn shared(a: impl Iterator<Item = char>, b: impl Iterator<Item = char>) -> usize {
+    a.zip(b)
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum()
+}
+
+/// The stretch of `before` that `edit` could stand in: an insertion or a
+/// removal in text that repeats reads the same further up or down.
+fn reach(before: &str, edit: &Edit) -> Range<usize> {
+    let Range { start, end } = edit.range;
+    let gone = &before[start..end];
+    let moved = match (gone.is_empty(), edit.insert.is_empty()) {
+        (true, _) => edit.insert.as_str(),
+        (_, true) => gone,
+        _ => return start..end,
+    };
+    let up = shared(before[..start].chars().rev(), moved.chars().rev().cycle());
+    let down = shared(before[end..].chars(), moved.chars().cycle());
+    start - up..end + down
+}
+
 /// The base after a file went from `before` to `after` through someone
 /// else (an Overleaf sync pulled a co-author's edits into it), and whether
 /// that touched the writer's changes (`baseAfterSync`).
+///
+/// An edit is left out when the base would then differ no less from `after`
+/// than without it: the base already has it, accepted as it was read or typed
+/// before a merge committed it. Inside a waiting change whose original does
+/// not hold its words, it is always made.
 pub fn base_after(base: &str, before: &str, after: &str) -> (String, bool) {
-    advanced_base(base, &hunks(base, before), &edits_between(before, after))
+    if base == before {
+        return (after.to_string(), false);
+    }
+    let waiting = hunks(base, before);
+    let edits = edits_between(before, after);
+    // A left-out edit still counts as touching what the writer changed.
+    let touched = touches(&waiting, &edits);
+    let left = |edits: &[Edit]| -> usize {
+        #[cfg(test)]
+        tests::COMPARISONS.set(tests::COMPARISONS.get() + 1);
+        hunks(&advanced_base(base, &waiting, edits).0, after)
+            .iter()
+            .map(|hunk| hunk.base_to - hunk.base_from + hunk.to - hunk.from)
+            .sum()
+    };
+    let mut kept: Vec<Edit> = Vec::new();
+    // What `left` gives for `kept`, where known.
+    let mut known = None;
+    for edit in edits {
+        let theirs = waiting.iter().any(|hunk| {
+            edit.range.start < hunk.to
+                && edit.range.end > hunk.from
+                && !hunk.removed(base).contains(&edit.insert)
+        });
+        // Each comparison reads the whole file. The base can only have an edit
+        // already where it differs from `before`, and the diff against it may
+        // place the same change anywhere it reads the same.
+        let stretch = reach(before, &edit);
+        let near = waiting.iter().any(|hunk| {
+            let after_it = stretch.start.saturating_sub(hunk.to);
+            let before_it = hunk.from.saturating_sub(stretch.end);
+            after_it.max(before_it) <= edit.range.len() + edit.insert.len()
+        });
+        if theirs || !near {
+            kept.push(edit);
+            known = None;
+            continue;
+        }
+        let without = known.unwrap_or_else(|| left(&kept));
+        kept.push(edit);
+        let with = left(&kept);
+        if with >= without {
+            kept.pop();
+        }
+        known = Some(with.min(without));
+    }
+    (advanced_base(base, &waiting, &kept).0, touched)
 }
 
 /// The hunk at `at` (touching either end counts), or with `after` the first
@@ -434,316 +512,6 @@ fn step(hunks: &[Hunk], from: usize, to: usize, forward: bool) -> Option<usize> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn changes(base: &str, current: &str) -> Vec<(bool, String)> {
-        hunks(base, current)
-            .iter()
-            .flat_map(|hunk| {
-                let mut out = Vec::new();
-                if hunk.base_to > hunk.base_from {
-                    out.push((true, hunk.removed(base).to_string()));
-                }
-                if hunk.to > hunk.from {
-                    out.push((false, hunk.added(current).to_string()));
-                }
-                out
-            })
-            .collect()
-    }
-
-    #[test]
-    fn nothing_when_the_text_is_the_base() {
-        assert!(hunks("Same text.\n", "Same text.\n").is_empty());
-    }
-
-    #[test]
-    fn a_corrected_word_not_its_whole_line() {
-        let base = "\\section{Intro}\nAttention lets a decoder look at encoder states.\nMore.\n";
-        let current =
-            "\\section{Intro}\nAttention lets a decoder retrieve encoder states.\nMore.\n";
-        let found = hunks(base, current);
-        assert_eq!(found.len(), 1);
-        assert_eq!(
-            changes(base, current),
-            vec![(true, "look at".into()), (false, "retrieve".into())]
-        );
-        assert_eq!(found[0].from, current.find("retrieve").unwrap());
-    }
-
-    #[test]
-    fn distant_paragraphs_stay_apart() {
-        let base = "One two three.\n\nFour five six.\n";
-        let current = "One 2 three.\n\nFour five 6.\n";
-        let inserted: Vec<_> = changes(base, current)
-            .into_iter()
-            .filter(|(deleted, _)| !deleted)
-            .map(|(_, text)| text)
-            .collect();
-        assert_eq!(inserted, ["2", "6"]);
-    }
-
-    #[test]
-    fn chinese_reads_a_character_at_a_time() {
-        let base = "我们提出了一种新方法。\n";
-        let current = "我们提出了一种简单方法。\n";
-        assert_eq!(
-            changes(base, current),
-            vec![(true, "新".into()), (false, "简单".into())]
-        );
-    }
-
-    #[test]
-    fn a_command_name_changes_not_its_slash() {
-        let base = "See \\emph{this}.\n";
-        let current = "See \\textbf{this}.\n";
-        assert_eq!(
-            changes(base, current),
-            vec![(true, "emph".into()), (false, "textbf".into())]
-        );
-    }
-
-    #[test]
-    fn accept_and_reject_a_replacement() {
-        let base = "We look at states.\nThen more.\n";
-        let current = "We retrieve states.\nThen more.\n";
-        let hunk = hunks(base, current)[0];
-        let accepted = accepted_base(base, current, &hunk);
-        assert_eq!(accepted, current);
-        assert!(hunks(&accepted, current).is_empty());
-        assert_eq!(apply(current, &[reject_edit(base, &hunk)]), base);
-    }
-
-    #[test]
-    fn one_accepted_of_several() {
-        let base = "Alpha beta.\n\nGamma delta.\n";
-        let current = "Alpha BETA.\n\nGamma DELTA.\n";
-        let found = hunks(base, current);
-        let accepted = accepted_base(base, current, &found[0]);
-        assert_eq!(accepted, "Alpha BETA.\n\nGamma delta.\n");
-        assert_eq!(
-            changes(&accepted, current),
-            vec![(true, "delta".into()), (false, "DELTA".into())]
-        );
-    }
-
-    #[test]
-    fn reject_all_goes_back_to_the_base() {
-        let base = "Alpha beta.\n\nGamma delta.\n\nEpsilon.\n";
-        let current = "Alpha BETA.\n\nGamma.\n\nEpsilon zeta.\n\nNew paragraph.\n";
-        assert_eq!(
-            apply(current, &reject_all_edits(base, &hunks(base, current))),
-            base
-        );
-    }
-
-    #[test]
-    fn a_coauthors_edit_moves_the_base() {
-        let base = "The model is fast.\nIt is small.\n";
-        let before = "The model is quick.\nIt is small.\n";
-        let at = before.find("small").unwrap();
-        let remote = [Edit {
-            range: at..at + 5,
-            insert: "tiny".into(),
-        }];
-        let after = apply(before, &remote);
-        let (advanced, touched) = advanced_base(base, &hunks(base, before), &remote);
-        assert_eq!(advanced, "The model is fast.\nIt is tiny.\n");
-        assert!(!touched);
-        assert_eq!(
-            changes(&advanced, &after),
-            vec![(true, "fast".into()), (false, "quick".into())]
-        );
-        assert_eq!(base_after(base, before, &after), (advanced, false));
-    }
-
-    #[test]
-    fn coauthor_words_inside_the_writers_insertion_survive_its_reject() {
-        let base = "Results.\n";
-        let before = "Results are strong.\n";
-        let at = before.find("strong").unwrap();
-        let remote = [Edit {
-            range: at..at,
-            insert: "very ".into(),
-        }];
-        let after = apply(before, &remote);
-        let (advanced, touched) = advanced_base(base, &hunks(base, before), &remote);
-        assert!(touched);
-        assert!(advanced.contains("very "));
-        let rejected = apply(
-            &after,
-            &reject_all_edits(&advanced, &hunks(&advanced, &after)),
-        );
-        assert_eq!(rejected, advanced);
-    }
-
-    #[test]
-    fn a_coauthors_deletion_up_to_the_writers_replacement_keeps_its_base_text() {
-        let base = "The old cat.\n";
-        let before = "The new cat.\n";
-        assert_eq!(hunks(base, before).len(), 1);
-        let remote = [Edit {
-            range: 0..4,
-            insert: String::new(),
-        }];
-        let after = apply(before, &remote);
-        let (advanced, _) = advanced_base(base, &hunks(base, before), &remote);
-        assert_eq!(advanced, "old cat.\n");
-        let rejected = apply(
-            &after,
-            &reject_all_edits(&advanced, &hunks(&advanced, &after)),
-        );
-        assert_eq!(rejected, "old cat.\n");
-    }
-
-    #[test]
-    fn a_coauthors_deletion_up_to_the_writers_deletion_keeps_its_base_text() {
-        let base = "The old cat.\n";
-        let before = "The cat.\n";
-        let found = hunks(base, before);
-        assert_eq!(found.len(), 1);
-        let remote = [Edit {
-            range: 0..found[0].from,
-            insert: String::new(),
-        }];
-        let after = apply(before, &remote);
-        let (advanced, _) = advanced_base(base, &found, &remote);
-        assert_eq!(advanced, &base[found[0].from..]);
-        let rejected = apply(
-            &after,
-            &reject_all_edits(&advanced, &hunks(&advanced, &after)),
-        );
-        assert_eq!(rejected, advanced);
-    }
-
-    #[test]
-    fn stepping_wraps_round() {
-        let found = hunks("a b c d\n", "a B c D\n");
-        assert_eq!(found.len(), 2);
-        assert_eq!(step(&found, 0, 0, true), Some(0));
-        assert_eq!(step(&found, found[1].from, found[1].to, true), Some(0));
-        assert_eq!(step(&found, 0, 0, false), Some(1));
-        assert_eq!(hunk_at(&found, found[1].to, false), Some(1));
-        assert_eq!(hunk_at(&found, 1, true), Some(0));
-    }
-
-    /// The ask keeps accept and reject as they are: each change is its own
-    /// stretch of the two texts, so putting them all back gives the base.
-    #[test]
-    fn changes_never_touch_and_rejecting_them_all_gives_the_base_back() {
-        const SEED: u64 = 0x1a77_ba5e;
-        const WORDS: [&str; 8] = ["the ", "cat", " ", "\n", "新", "法。", "\\emph{x} ", "."];
-        // SplitMix64, so a failing case comes back from its seed alone.
-        let mut state = SEED;
-        let mut below = move |bound: usize| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            ((z ^ (z >> 31)) % bound as u64) as usize
-        };
-        for case in 0..20_000 {
-            let base: Vec<&str> = (0..below(60)).map(|_| WORDS[below(8)]).collect();
-            let mut current = String::new();
-            for word in &base {
-                match below(8) {
-                    0 => {}
-                    1 => current.push_str(WORDS[below(8)]),
-                    2 => {
-                        current.push_str(word);
-                        current.push_str(WORDS[below(8)]);
-                    }
-                    _ => current.push_str(word),
-                }
-            }
-            let base = base.concat();
-            let found = hunks(&base, &current);
-            assert!(
-                found
-                    .windows(2)
-                    .all(|pair| pair[0].to < pair[1].from && pair[0].base_to < pair[1].base_from),
-                "seed {SEED:#x} case {case}: changes touch, {base:?} -> {current:?}: {found:?}"
-            );
-            assert_eq!(
-                apply(&current, &reject_all_edits(&base, &found)),
-                base,
-                "seed {SEED:#x} case {case}: {current:?}"
-            );
-        }
-    }
-
-    /// The ask: with five changes, five presses of next go through them in
-    /// turn and the sixth is back at the first, the caret resting at the
-    /// start of each with nothing selected.
-    #[test]
-    fn next_goes_through_every_change_before_any_comes_round_again() {
-        const SEED: u64 = 0x1a77_57e9;
-        const WORDS: [&str; 8] = ["the ", "cat", " ", "\n", "新", "法。", "\\emph{x} ", "."];
-        // SplitMix64, so a failing case comes back from its seed alone.
-        let mut state = SEED;
-        let mut below = move |bound: usize| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            ((z ^ (z >> 31)) % bound as u64) as usize
-        };
-        for case in 0..3_000 {
-            let base: Vec<&str> = (0..below(60)).map(|_| WORDS[below(8)]).collect();
-            let mut current = String::new();
-            for word in &base {
-                match below(8) {
-                    0 => {}
-                    1 => current.push_str(WORDS[below(8)]),
-                    2 => {
-                        current.push_str(word);
-                        current.push_str(WORDS[below(8)]);
-                    }
-                    _ => current.push_str(word),
-                }
-            }
-            let base = base.concat();
-            let found = hunks(&base, &current);
-            if found.is_empty() {
-                continue;
-            }
-            // Where the writer's caret and selection happen to be at first.
-            let at: Vec<usize> = (0..=current.len())
-                .filter(|&at| current.is_char_boundary(at))
-                .collect();
-            for forward in [true, false] {
-                let tail = below(at.len());
-                let mut head = at[tail];
-                let mut selection = head..at[tail + below(at.len() - tail)];
-                let mut visited = Vec::new();
-                for _ in 0..=found.len() {
-                    let index = step_from(&found, selection.clone(), head, forward)
-                        .expect("a change to go to");
-                    head = found[index].from;
-                    selection = head..head;
-                    assert_eq!(
-                        hunk_at(&found, head, false),
-                        Some(index),
-                        "seed {SEED:#x} case {case}: the change gone to is the current one, \
-                         {base:?} -> {current:?}"
-                    );
-                    visited.push(index);
-                }
-                let turn = |k: usize| {
-                    let shift = if forward {
-                        k
-                    } else {
-                        found.len() * (k / found.len() + 1) - k
-                    };
-                    (visited[0] + shift) % found.len()
-                };
-                assert_eq!(
-                    visited,
-                    (0..=found.len()).map(turn).collect::<Vec<_>>(),
-                    "seed {SEED:#x} case {case}: {base:?} -> {current:?}"
-                );
-            }
-        }
-    }
-}
+mod tests;
+#[cfg(test)]
+mod walk_tests;

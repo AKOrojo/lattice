@@ -17,9 +17,13 @@ use std::time::{Duration, Instant};
 pub mod bridge;
 pub mod clone;
 mod compare;
+mod head;
 mod parse;
 
 pub use compare::{compare_file, compare_files, write_version};
+pub use head::{
+    committed_text, head_moves, paths_changed, renamed_between, restored_files, HeadMove,
+};
 use parse::{parse_log, parse_porcelain_v2};
 
 /// File extensions the version timeline always treats as binary, so we never

@@ -6,8 +6,9 @@
 //! The writer's files keep their edits, as a document in Word does with
 //! Track Changes on; the bases are copies under `base/`, mirroring the
 //! project's paths. Turning review mode on copies every `.tex` and `.bib` in;
-//! accepting a change rewrites one copy; turning it off deletes the folder
-//! and touches nothing else. `review.json` says review mode is on, when it
+//! accepting a change rewrites one copy; turning it off deletes the folder,
+//! all but any text held in `held/` (`project::tracking`) and a `build/`
+//! still in use, and touches nothing else. `review.json` says review mode is on, when it
 //! was turned on, and which files it left out: a base written after it was
 //! turned off (a save still on its way) is refused rather than turning it back
 //! on.
@@ -34,10 +35,19 @@ const REVIEW_OFF: &str = "Review mode is off in this project.";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ReviewState {
-    started_at: String,
+pub(super) struct ReviewState {
+    pub(super) started_at: String,
     #[serde(default)]
-    excluded: Vec<String>,
+    pub(super) excluded: Vec<String>,
+    /// The bases cover every text file (`super::tracking`), not the paper's alone.
+    #[serde(default)]
+    pub(super) tracks_text: bool,
+    /// See `super::tracking::Tracking::automatic`.
+    #[serde(default)]
+    pub(super) automatic: bool,
+    /// Files other than the paper's that tracking left without a base.
+    #[serde(default)]
+    pub(super) skipped: Vec<String>,
 }
 
 /// Review mode as a project has it: when it was turned on, each file's base
@@ -63,7 +73,15 @@ pub fn review_base_directory(root: &Path) -> PathBuf {
     root.join(BASE_DIRECTORY)
 }
 
-fn read_state(root: &Path) -> Result<Option<ReviewState>, String> {
+/// Whether the bases' folder is there. An older version or another program can
+/// leave review mode on without it, and every file would then read as made
+/// since, so Reject all would take them to the Trash. `load_review` reads that
+/// as off; `load_tracking` starts an older version's project over instead.
+pub(super) fn has_bases(root: &Path) -> bool {
+    review_base_directory(root).is_dir()
+}
+
+pub(super) fn read_state(root: &Path) -> Result<Option<ReviewState>, String> {
     match fs::read_to_string(root.join(STATE_PATH)) {
         Ok(raw) => serde_json::from_str(&raw).map(Some).map_err(err),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -74,7 +92,7 @@ fn read_state(root: &Path) -> Result<Option<ReviewState>, String> {
 /// Every reviewable file under `directory`, by path relative to it, and the
 /// ones left out (too big, or not text); `skip_research` leaves out Lattice's
 /// own folder.
-fn reviewable_files(
+pub(super) fn reviewable_files(
     directory: &Path, skip_research: bool,
 ) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
     let mut files = BTreeMap::new();
@@ -113,6 +131,9 @@ fn reviewable_files(
 /// The project's review mode, or `None` while it is off.
 pub fn load_review(root: &Path) -> Result<Option<ReviewBases>, String> {
     let Some(state) = read_state(root)? else { return Ok(None) };
+    if !has_bases(root) {
+        return Ok(None);
+    }
     let (bases, _) = reviewable_files(&review_base_directory(root), false)?;
     Ok(Some(ReviewBases { started_at: state.started_at, bases, excluded: state.excluded }))
 }
@@ -133,12 +154,18 @@ pub fn start_review(root: &Path) -> Result<ReviewBases, String> {
     stop_review(root)?;
     let (bases, excluded) = reviewable_files(root, true)?;
     let directory = review_base_directory(root);
+    fs::create_dir_all(&directory).map_err(err)?;
     for (path, text) in &bases {
         write_file(&directory.join(path), text)?;
     }
-    let state = ReviewState { started_at: Utc::now().to_rfc3339(), excluded };
-    let raw = serde_json::to_string_pretty(&state).map_err(err)?;
-    write_file(&root.join(STATE_PATH), &format!("{raw}\n"))?;
+    let state = ReviewState {
+        started_at: Utc::now().to_rfc3339(),
+        excluded,
+        tracks_text: false,
+        automatic: false,
+        skipped: Vec::new(),
+    };
+    write_state(root, &state)?;
     Ok(ReviewBases { started_at: state.started_at, bases, excluded: state.excluded })
 }
 
@@ -156,14 +183,53 @@ pub fn save_review_base(root: &Path, path: &str, base: &str) -> Result<(), Strin
 
 /// Turn review mode off: the bases, and the PDF with changes marked, are deleted.
 pub fn stop_review(root: &Path) -> Result<(), String> {
-    match fs::remove_dir_all(root.join(REVIEW_DIRECTORY)) {
+    let directory = root.join(REVIEW_DIRECTORY);
+    let gone = |removed: std::io::Result<()>| match removed {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(err(error)),
         _ => Ok(()),
+    };
+    // A linked folder is removed as a link, never emptied through it.
+    if fs::symlink_metadata(&directory).is_ok_and(|found| found.file_type().is_symlink()) {
+        return gone(fs::remove_dir_all(&directory));
     }
+    // First, so that whatever fails after it leaves review mode off, never on
+    // with its bases half gone.
+    gone(fs::remove_file(root.join(STATE_PATH)))?;
+    // A file a rejection could not put back waits in `held/`, and is its only
+    // copy. An empty `held/` goes with the rest.
+    let held = directory.join("held");
+    let _ = fs::remove_dir(&held);
+    // latexdiff, cancelled a moment ago, can still stand in `build/`, which
+    // Windows then refuses to delete. The next build writes over it.
+    let build = directory.join("build");
+    let _ = fs::remove_dir_all(&build);
+    let entries = match fs::read_dir(&directory) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        entries => entries.map_err(err)?,
+    };
+    for entry in entries {
+        let entry = entry.map_err(err)?;
+        if entry.path() == held || entry.path() == build {
+            continue;
+        }
+        if entry.file_type().map_err(err)?.is_dir() {
+            gone(fs::remove_dir_all(entry.path()))?;
+        } else {
+            gone(fs::remove_file(entry.path()))?;
+        }
+    }
+    // Stays while it holds a held copy or a busy build.
+    let _ = fs::remove_dir(&directory);
+    Ok(())
+}
+
+pub(super) fn write_state(root: &Path, state: &ReviewState) -> Result<(), String> {
+    let raw = serde_json::to_string_pretty(state).map_err(err)?;
+    write_file(&root.join(STATE_PATH), &format!("{raw}\n"))
 }
 
 /// Written whole beside itself and renamed over, so a base is never half there.
-fn write_file(path: &Path, text: &str) -> Result<(), String> {
+pub(super) fn write_file(path: &Path, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(err)?;
     }

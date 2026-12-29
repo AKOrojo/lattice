@@ -25,7 +25,7 @@ use crate::mcp::{
 mod clients;
 pub use clients::{Client, Source};
 
-use crate::{agent_panels, interface, shell::Shell};
+use crate::{agent_panels, history::review_mode::store as review_store, interface, shell::Shell};
 use crate::{
     app_log::{self, Level, NewEntry},
     mcp::{
@@ -574,11 +574,12 @@ fn answer(
                 let _ = reply.send(Some(protocol::response(id, value)));
             }
             action @ (Action::CreateDocument { .. } | Action::DocumentTool { .. }) => {
+                let agent = who.clone();
                 let work = match windows.get(&site.window) {
                     Some((shell, handle)) => cx.update(|cx| {
                         cx.update_window(*handle, |_, window, cx| {
                             shell.update(cx, |shell, cx| {
-                                shell.mcp_document(&site.root, action, window, cx)
+                                shell.mcp_document(&site.root, action, agent, window, cx)
                             })
                         })
                         .unwrap_or_else(|_| Task::ready(Err("That window is gone.".to_string())))
@@ -586,10 +587,9 @@ fn answer(
                     None => Task::ready(Err("That window is gone.".to_string())),
                 };
                 cx.spawn(async move |cx| {
-                    let outcome = work.await;
-                    let value = match &outcome {
-                        Ok(result) => protocol::tool_result(result),
-                        Err(reason) => protocol::tool_error(reason),
+                    let value = match work.await {
+                        Ok(result) => protocol::tool_result(&result),
+                        Err(reason) => protocol::tool_error(&reason),
                     };
                     log_call(cx, &who, &tool, touched.as_deref(), &value);
                     let _ = reply.send(Some(protocol::response(id, value)));
@@ -616,9 +616,24 @@ fn answer(
             }
             action => {
                 let root = site.root;
+                // Track changes signs the write with the client's name.
+                let announced = match &action {
+                    Action::WriteFile { relative, content } => Some(cx.update(|cx| {
+                        review_store::store(cx).update(cx, |store, _| {
+                            store.expect(&root, relative, Some(content), &who)
+                        })
+                    })),
+                    _ => None,
+                };
                 let work = cx.background_spawn(async move { perform(&root, action) });
                 cx.spawn(async move |cx| {
                     let outcome = work.await;
+                    if let (Some(token), Err(_)) = (announced, &outcome) {
+                        cx.update(|cx| {
+                            review_store::store(cx)
+                                .update(cx, |store, cx| store.expect_ended(token, false, cx))
+                        });
+                    }
                     let value = match &outcome {
                         Ok(result) => protocol::tool_result(result),
                         Err(reason) => protocol::tool_error(reason),

@@ -39,6 +39,15 @@ pub struct OverleafConflict {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverleafSyncResult {
+    /// The text each file this sync pulled, merged or deleted went from and to
+    /// (`None`: no file), so tracked changes move by what the sync wrote and
+    /// not by what the disk holds afterwards.
+    #[serde(skip)]
+    pub written: crate::git::bridge::Written,
+    /// Each co-author's rename carried here, as (from, to), for tracked
+    /// changes to take the original along.
+    #[serde(skip)]
+    pub renamed: Vec<(String, String)>,
     pub pulled: Vec<String>,
     pub pushed: Vec<String>,
     /// Files where both sides had edits that combined cleanly.

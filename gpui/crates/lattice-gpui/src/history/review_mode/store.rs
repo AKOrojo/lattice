@@ -1,43 +1,71 @@
-//! Review mode for each open project (`src/history/review-mode-store.ts`):
-//! whether it is on, and the base each LaTeX file is reviewed against.
+//! Track changes for each open project (`src/history/review-mode-store.ts`):
+//! whether it is on, the base each text file is reviewed against, and who
+//! wrote into it since.
 //!
 //! The bases live in `.research/review/` (lattice-core's
-//! `project::review_mode`), never in the writer's files: those hold the
-//! writer's edits, as a document in Word does with Track Changes on. Turning
-//! review mode on copies every file in; accepting a change rewrites that
-//! file's copy; turning it off deletes the folder and leaves the files as
-//! they are.
+//! `project::tracking`), never in the writer's files: those hold the edited
+//! text, as a document in Word does with Track Changes on. Turning tracking
+//! on copies every text file in; accepting a change rewrites that file's
+//! copy; turning it off deletes the folder, all but a held copy and a
+//! `build/` still in use (gone the next time tracking is turned on or off),
+//! and leaves the files as they are.
 //!
 //! An open file's base is held by its editor too (`editor_panel/review_marks.rs`),
 //! so an accept is one undo step there; the editor writes it back here, and
 //! this writes it to disk, a moment later so an Accept all or a run of
 //! accepts is one write. Files that are not open keep theirs only here.
 //!
+//! [`observe`] is told of every text a file is seen to hold, and by whom
+//! ([`expect`] knows an MCP client's writes);
+//! [`decide`] accepts and rejects whole files; [`undo`] keeps rejections to
+//! take back; [`renames`] tells a rename from a deletion and a new file, and
+//! [`sync`] takes in what a sync wrote.
+//!
 //! One store per app, holding each project by its root, so every window and
-//! every editor on a project sees one review mode.
+//! every editor on a project sees one tracking.
+
+mod decide;
+mod expect;
+mod observe;
+mod renames;
+mod sync;
+mod undo;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
-use lattice_core::project::{self, ReviewBases};
+use futures::{FutureExt as _, channel::oneshot, future::Shared};
+
+use gpui::{
+    App, AppContext as _, Context, Entity, EntityId, Global, SharedString, Task, WeakEntity,
+};
+use lattice_core::project::{self, Authorship, Tracking, Untracked};
 use lattice_i18n::t;
 
+pub use decide::Decision;
+pub use observe::{Change, Source, same_content};
+pub use sync::after_sync;
+pub use undo::{Rejected, Rejection, drafted, take_back, undo_orphan};
+
 use super::diff;
+use crate::editor_panel::EditorPanel;
 
 /// How long a base waits before it is written, so an Accept all or a run of
 /// accepts is one write.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 
-/// What one project's review mode is.
+/// What one project's tracking is.
 #[derive(Default)]
 struct ProjectReview {
     active: bool,
+    /// On for the Agent's changes alone (the setting), so what the writer
+    /// types is accepted as typed.
+    automatic: bool,
     /// The PDF panel shows the PDF with the changes marked instead of the
-    /// paper's own; on when review mode is.
+    /// paper's own; on when the writer turns tracking on.
     marked: bool,
     /// Something the writer should know: a co-author's edit landed in text
     /// they had changed.
@@ -46,35 +74,87 @@ struct ProjectReview {
     /// follows an accept.
     revision: u64,
     bases: HashMap<String, String>,
-    /// Files lattice-core left out when review mode was turned on (too big,
-    /// or not text): never tracked.
+    /// Files left without a base that are not new: never tracked.
     excluded: HashSet<String>,
-    /// When this review mode was turned on, naming it apart from an earlier
-    /// one; none while it is off.
+    authors: HashMap<String, Authorship>,
+    /// The writer's latest run of typing inside a waiting change.
+    typed: HashMap<String, diff::TypingRun>,
+    /// What the writer's edits went through, for their undo.
+    steps: HashMap<String, diff::Steps>,
+    /// The files with changes waiting.
+    changes: BTreeMap<String, Change>,
+    /// Files with a base that for now cannot be read as text: nothing in
+    /// them is shown or decided until they can.
+    blocked: HashMap<String, Untracked>,
+    /// The texts each decision on a file went between, so the decision and
+    /// its undo are not read as the writer typing.
+    decided: HashMap<String, Vec<(String, String)>>,
+    /// When each file was last heard of: a read of the disk begun earlier
+    /// than that is out of date.
+    seen_at: HashMap<String, u64>,
+    /// When each file's text, base or state last changed: a decision is made
+    /// on the version its button showed.
+    versions: HashMap<String, u64>,
+    /// The rejections that can be taken back, oldest first.
+    rejections: Vec<Rejection>,
+    /// When anything was last typed or edited.
+    typed_at: u64,
+    /// Which file on disk each path last was, to follow a rename.
+    identities: HashMap<String, (u64, u64)>,
+    /// Every file has been read since tracking was loaded, so no changes
+    /// waiting means none.
+    scanned: bool,
+    /// HEAD's last move as last seen, so a switch of versions is told from
+    /// an edit.
+    head: Option<String>,
+    /// The reading `head` came from, so an older one cannot put it back.
+    head_at: u64,
+    /// When tracking was turned on, naming it apart from an earlier time;
+    /// none while it is off.
     session: Option<SharedString>,
-    /// Bases waiting to be written, by path, each with the number of the
-    /// timer that writes it (a later change restarts the wait).
-    pending: HashMap<String, u64>,
+    /// Files waiting to be written, by path, each with the number of the
+    /// timer that writes it (a later change restarts the wait) and whether
+    /// its base changed, not only its authors.
+    pending: HashMap<String, (u64, bool)>,
     timers: u64,
     /// Bumped by every load, start and stop, so a later one wins.
     generation: u64,
 }
 
+#[derive(Default)]
 pub struct ReviewModes {
     projects: HashMap<PathBuf, ProjectReview>,
+    expected: Vec<expect::Expected>,
+    /// When the Agent panel's last turn ended in a project: a write it made
+    /// is seen a moment later.
+    turn_ended: HashMap<PathBuf, Instant>,
+    /// Every editor following a tracked project: a file with unsaved edits
+    /// is its editor's to report.
+    editors: Vec<WeakEntity<EditorPanel>>,
+    /// The setting as last heard.
+    marking: bool,
+    /// Orders what is heard about files.
+    sequence: u64,
+    /// The last of each project's disk work, which the next waits for.
+    tails: HashMap<PathBuf, Shared<Task<()>>>,
 }
 
 struct ReviewGlobal(Entity<ReviewModes>);
 
 impl Global for ReviewGlobal {}
 
-/// The app's review modes, made on first use.
+/// The app's tracking, made on first use.
 pub fn store(cx: &mut App) -> Entity<ReviewModes> {
     if let Some(global) = cx.try_global::<ReviewGlobal>() {
         return global.0.clone();
     }
-    let store = cx.new(|_| ReviewModes {
-        projects: HashMap::new(),
+    let store = cx.new(|cx| {
+        cx.observe_global::<crate::settings::AppSettings>(ReviewModes::setting_changed)
+            .detach();
+        ReviewModes {
+            marking: marks_agent_changes(cx),
+            ..ReviewModes::default()
+        }
     });
     cx.set_global(ReviewGlobal(store.clone()));
     store
@@ -89,6 +169,12 @@ pub fn try_store(cx: &App) -> Option<Entity<ReviewModes>> {
 /// its base.
 fn editor_text(text: &str) -> String {
     crate::editor_panel::normalize_breaks(text)
+}
+
+/// Whether the setting that marks the Agent's changes is on.
+fn marks_agent_changes(cx: &App) -> bool {
+    cx.try_global::<crate::settings::AppSettings>()
+        .is_some_and(|settings| settings.settings.mark_agent_changes)
 }
 
 /// A host call that failed, told to the writer: their tracked changes depend
@@ -109,15 +195,23 @@ impl ReviewModes {
         self.projects.get(root)
     }
 
-    /// Whether review mode is on in `root`.
+    fn on(&self, root: &Path) -> Option<&ProjectReview> {
+        self.project(root).filter(|review| review.active)
+    }
+
+    /// Whether changes are tracked in `root`.
     pub fn active(&self, root: &Path) -> bool {
-        self.project(root).is_some_and(|review| review.active)
+        self.on(root).is_some()
+    }
+
+    /// Whether they are tracked for the Agent's changes alone.
+    pub fn automatic(&self, root: &Path) -> bool {
+        self.on(root).is_some_and(|review| review.automatic)
     }
 
     /// Whether the PDF panel shows `root`'s PDF with the changes marked.
     pub fn marked(&self, root: &Path) -> bool {
-        self.project(root)
-            .is_some_and(|review| review.active && review.marked)
+        self.on(root).is_some_and(|review| review.marked)
     }
 
     pub fn notice(&self, root: &Path) -> Option<SharedString> {
@@ -129,70 +223,182 @@ impl ReviewModes {
         self.project(root).map_or(0, |review| review.revision)
     }
 
-    /// The review mode now on, named by when it was turned on.
+    /// The tracking now on, named by when it was turned on.
     pub fn session(&self, root: &Path) -> Option<SharedString> {
-        self.project(root)
-            .filter(|review| review.active)
-            .and_then(|review| review.session.clone())
+        self.on(root).and_then(|review| review.session.clone())
     }
 
-    /// `path`'s base, or none when review mode is off or does not track it.
-    /// A file made since has an empty base.
+    /// `path`'s base: none when tracking is off, the file is not tracked, or
+    /// it is new.
     pub fn base_for(&self, root: &Path, path: &str) -> Option<String> {
-        let review = self.project(root)?;
-        if !review.active || !project::is_reviewable_path(path) || review.excluded.contains(path) {
+        let review = self.on(root)?;
+        if review.blocked.contains_key(path) {
             return None;
         }
-        Some(review.bases.get(path).cloned().unwrap_or_default())
+        review.bases.get(path).cloned()
     }
 
-    fn adopt(&mut self, root: &Path, loaded: Option<ReviewBases>, cx: &mut Context<Self>) {
-        let review = self.projects.entry(root.to_path_buf()).or_default();
-        let same = review.active;
-        let pending: Vec<String> = review.pending.keys().cloned().collect();
+    /// Why `path`, though it has a base, cannot be reviewed for now.
+    pub fn blocked(&self, root: &Path, path: &str) -> Option<Untracked> {
+        self.on(root)?.blocked.get(path).copied()
+    }
+
+    /// Every path of `root` with a base or a change.
+    pub fn tracked_paths(&self, root: &Path) -> Vec<String> {
+        self.on(root).map_or_else(Vec::new, |review| {
+            review
+                .bases
+                .keys()
+                .chain(review.changes.keys())
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Run `work` on `root`'s files after all the disk work asked for before
+    /// it, so a late save cannot land after a move, a stop or a new start.
+    fn queued<T: Send + 'static>(
+        &mut self,
+        root: &Path,
+        work: impl FnOnce() -> T + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<T> {
+        let before = self.tails.get(root).cloned();
+        let (done, finished) = oneshot::channel::<()>();
+        let task = cx.background_executor().spawn(async move {
+            if let Some(before) = before {
+                before.await;
+            }
+            let out = work();
+            done.send(()).ok();
+            out
+        });
+        let tail = cx.background_executor().spawn(async move {
+            finished.await.ok();
+        });
+        self.tails.insert(root.to_path_buf(), tail.shared());
+        task
+    }
+
+    /// [`Self::queued`] work nothing waits for, its failure told to the writer.
+    fn queued_write(
+        &mut self,
+        root: &Path,
+        work: impl FnOnce() -> Result<(), String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let written = self.queued(root, work, cx);
+        cx.spawn(async move |_, cx| {
+            if let Err(message) = written.await {
+                cx.update(|cx| report(&message, cx));
+            }
+        })
+        .detach();
+    }
+
+    pub fn register(&mut self, editor: WeakEntity<EditorPanel>) {
+        self.editors.retain(|editor| editor.upgrade().is_some());
+        self.editors.push(editor);
+    }
+
+    /// The editors open in `root`, each with its file; `except` is one being
+    /// updated, which cannot be read.
+    pub fn editors_in(
+        &self,
+        root: &Path,
+        except: Option<EntityId>,
+        cx: &App,
+    ) -> Vec<(String, Entity<EditorPanel>)> {
+        self.editors
+            .iter()
+            .filter_map(WeakEntity::upgrade)
+            .filter(|editor| Some(editor.entity_id()) != except)
+            .filter_map(|editor| {
+                let panel = editor.read(cx);
+                (panel.project_root(cx) == root)
+                    .then(|| panel.relative().to_string())
+                    .map(|path| (path, editor.clone()))
+            })
+            .collect()
+    }
+
+    fn adopt(&mut self, root: &Path, loaded: Option<Tracking>, cx: &mut Context<Self>) {
+        let pending: Vec<String> = self
+            .project(root)
+            .map(|review| review.pending.keys().cloned().collect())
+            .unwrap_or_default();
         for path in pending {
             if let Some(write) = self.flush_one(root, &path, cx) {
                 write.detach();
             }
         }
+        self.expected.retain(|expected| !expected.is_in(root));
         let review = self.projects.entry(root.to_path_buf()).or_default();
-        let on = loaded.is_some();
-        let (bases, excluded, session) = match loaded {
-            Some(loaded) => (
-                loaded
+        let same = review.active;
+        review.active = loaded.is_some();
+        review.changes.clear();
+        review.authors.clear();
+        review.blocked.clear();
+        review.decided.clear();
+        // An earlier session's originals are not this one's.
+        review.steps.clear();
+        review.seen_at.clear();
+        review.identities.clear();
+        review.rejections.clear();
+        review.scanned = false;
+        review.head = None;
+        review.head_at = 0;
+        review.notice = None;
+        match loaded {
+            Some(loaded) => {
+                review.bases = loaded
                     .bases
                     .into_iter()
                     .map(|(path, base)| (path, editor_text(&base)))
-                    .collect(),
-                loaded.excluded.into_iter().collect(),
-                Some(SharedString::from(loaded.started_at)),
-            ),
-            None => Default::default(),
-        };
-        review.bases = bases;
-        review.excluded = excluded;
-        review.session = session;
-        review.marked = on && (!same || review.marked);
-        review.active = on;
-        review.notice = None;
+                    .collect();
+                review.excluded = loaded.excluded.into_iter().collect();
+                // Before any editor reports its text, so none is signed anew.
+                review.authors = loaded.authors.into_iter().collect();
+                review.session = Some(loaded.started_at.into());
+                review.automatic = loaded.automatic;
+                review.marked = !loaded.automatic && (!same || review.marked);
+                self.reconcile(root, None, cx);
+            }
+            None => {
+                review.bases.clear();
+                review.excluded.clear();
+                review.session = None;
+                review.automatic = false;
+                review.marked = false;
+            }
+        }
         cx.notify();
     }
 
-    /// Read whether `root` is in review mode; a later load or switch wins.
+    /// Read whether changes are tracked in `root`; a later load or switch
+    /// wins. With the setting on and tracking off, it starts.
     pub fn load(&mut self, root: &Path, cx: &mut Context<Self>) {
         let review = self.projects.entry(root.to_path_buf()).or_default();
         review.generation += 1;
         let generation = review.generation;
         let read_root = root.to_path_buf();
-        let read = cx
-            .background_executor()
-            .spawn(async move { project::load_review(&read_root).ok().flatten() });
+        let read = self.queued(root, move || project::load_tracking(&read_root), cx);
         let root = root.to_path_buf();
         cx.spawn(async move |this, cx| {
             let loaded = read.await;
             this.update(cx, |this, cx| {
-                if this.projects.get(&root).map(|review| review.generation) == Some(generation) {
-                    this.adopt(&root, loaded, cx);
+                if this.projects.get(&root).map(|review| review.generation) != Some(generation) {
+                    return;
+                }
+                match loaded {
+                    Ok(loaded) => {
+                        let off = loaded.is_none();
+                        this.adopt(&root, loaded, cx);
+                        if off && marks_agent_changes(cx) {
+                            this.start(&root, true, cx);
+                        }
+                    }
+                    Err(message) => report(&message, cx),
                 }
             })
             .ok();
@@ -200,17 +406,16 @@ impl ReviewModes {
         .detach();
     }
 
-    /// Read `root`'s review mode the first time it is asked about.
+    /// Read `root`'s tracking the first time it is asked about.
     pub fn ensure(&mut self, root: &Path, cx: &mut Context<Self>) {
         if !self.projects.contains_key(root) {
             self.load(root, cx);
         }
     }
 
-    /// Turn review mode on: every file's text now becomes its base. `open`
-    /// is the file in the editor and its text, unsaved edits included, which
-    /// is what the writer sees.
-    pub fn start(&mut self, root: &Path, open: Option<(String, String)>, cx: &mut Context<Self>) {
+    /// Turn tracking on: every file's text now becomes its base. What an
+    /// open editor shows, unsaved edits included, is what the writer sees.
+    pub fn start(&mut self, root: &Path, automatic: bool, cx: &mut Context<Self>) {
         let review = self.projects.entry(root.to_path_buf()).or_default();
         if review.active {
             return;
@@ -218,9 +423,11 @@ impl ReviewModes {
         review.generation += 1;
         let generation = review.generation;
         let start_root = root.to_path_buf();
-        let started = cx
-            .background_executor()
-            .spawn(async move { project::start_review(&start_root) });
+        let started = self.queued(
+            root,
+            move || project::start_tracking(&start_root, automatic),
+            cx,
+        );
         let root = root.to_path_buf();
         cx.spawn(async move |this, cx| {
             let started = started.await;
@@ -232,10 +439,11 @@ impl ReviewModes {
                     Err(message) => report(&message, cx),
                     Ok(loaded) => {
                         this.adopt(&root, Some(loaded), cx);
-                        if let Some((path, text)) = open
-                            && this.base_for(&root, &path).is_some()
-                        {
-                            this.set_base(&root, &path, editor_text(&text), cx);
+                        for (path, editor) in this.editors_in(&root, None, cx) {
+                            if this.base_for(&root, &path).is_some() {
+                                let text = editor.read(cx).review_text(cx);
+                                this.set_base(&root, &path, editor_text(&text), cx);
+                            }
                         }
                     }
                 }
@@ -245,9 +453,10 @@ impl ReviewModes {
         .detach();
     }
 
-    /// Turn review mode off: the files stay as they are and the bases are
-    /// deleted. When they could not be, review mode is read back as the disk
-    /// has it.
+    /// Turn tracking off: the files stay as they are and the bases are
+    /// deleted. With the setting on, it goes on for the Agent's changes.
+    /// When they could not be deleted, tracking is read back as the disk has
+    /// it.
     pub fn stop(&mut self, root: &Path, cx: &mut Context<Self>) {
         let Some(review) = self.projects.get_mut(root) else {
             return;
@@ -258,31 +467,82 @@ impl ReviewModes {
         review.generation += 1;
         let generation = review.generation;
         review.pending.clear();
-        review.bases.clear();
-        review.excluded.clear();
-        review.session = None;
-        review.active = false;
-        review.marked = false;
-        review.notice = None;
-        cx.notify();
+        self.adopt(root, None, cx);
         let stop_root = root.to_path_buf();
-        let stopped = cx
-            .background_executor()
-            .spawn(async move { project::stop_review(&stop_root) });
+        let stopped = self.queued(root, move || project::stop_tracking(&stop_root), cx);
         let root = root.to_path_buf();
         cx.spawn(async move |this, cx| {
-            if let Err(message) = stopped.await {
-                this.update(cx, |this, cx| {
-                    report(&message, cx);
-                    if this.projects.get(&root).map(|review| review.generation) == Some(generation)
-                    {
-                        this.load(&root, cx);
+            let stopped = stopped.await;
+            this.update(cx, |this, cx| {
+                let current =
+                    this.projects.get(&root).map(|review| review.generation) == Some(generation);
+                match stopped {
+                    Err(message) => {
+                        report(&message, cx);
+                        if current {
+                            this.load(&root, cx);
+                        }
                     }
-                })
-                .ok();
-            }
+                    Ok(()) if current && marks_agent_changes(cx) => this.start(&root, true, cx),
+                    Ok(()) => {}
+                }
+            })
+            .ok();
         })
         .detach();
+    }
+
+    /// The writer's own Track changes, or back to the setting's: the bases
+    /// and what waits stay.
+    pub fn set_automatic(&mut self, root: &Path, automatic: bool, cx: &mut Context<Self>) {
+        let Some(review) = self.projects.get_mut(root) else {
+            return;
+        };
+        if !review.active || review.automatic == automatic {
+            return;
+        }
+        review.automatic = automatic;
+        review.marked = !automatic;
+        cx.notify();
+        let save_root = root.to_path_buf();
+        self.queued_write(
+            root,
+            move || project::set_tracking_automatic(&save_root, automatic),
+            cx,
+        );
+    }
+
+    /// The setting changed: tracking for the Agent's changes starts or stops
+    /// in every project read. Changes still waiting are kept until decided.
+    pub fn setting_changed(&mut self, cx: &mut Context<Self>) {
+        let on = marks_agent_changes(cx);
+        if std::mem::replace(&mut self.marking, on) == on {
+            return;
+        }
+        let roots: Vec<PathBuf> = self.projects.keys().cloned().collect();
+        for root in roots {
+            if on && !self.active(&root) {
+                self.start(&root, true, cx);
+            } else {
+                self.settle_off(&root, cx);
+            }
+        }
+    }
+
+    /// With the setting off, tracking it alone turned on stops once nothing
+    /// waits: when the setting is turned off, or when a reload has read every
+    /// file. A decision does not stop it, so ⌘Z still has the original.
+    fn settle_off(&mut self, root: &Path, cx: &mut Context<Self>) {
+        let done = !self.marking
+            && self.on(root).is_some_and(|review| {
+                review.automatic
+                    && review.scanned
+                    && review.changes.is_empty()
+                    && review.blocked.is_empty()
+            });
+        if done {
+            self.stop(root, cx);
+        }
     }
 
     pub fn set_marked(&mut self, root: &Path, marked: bool, cx: &mut Context<Self>) {
@@ -310,22 +570,51 @@ impl ReviewModes {
     }
 
     /// The editor's base for `path` changed: an accept, an undo of one, or a
-    /// co-author's edit. It is written a moment later.
+    /// co-author's edit.
     pub fn set_base(&mut self, root: &Path, path: &str, base: String, cx: &mut Context<Self>) {
-        if self.base_for(root, path).is_none() {
-            return;
-        }
-        let Some(review) = self.projects.get_mut(root) else {
+        self.stamp(root, path);
+        let Some(review) = self.projects.get_mut(root).filter(|review| review.active) else {
             return;
         };
-        if review.bases.get(path) == Some(&base) {
+        if review.excluded.contains(path) || review.bases.get(path) == Some(&base) {
             return;
         }
         review.bases.insert(path.to_string(), base);
+        self.bump(root, path);
+        self.save_soon(root, path, true, cx);
+        self.refresh(root, path, None, cx);
+    }
+
+    pub fn version(&self, root: &Path, path: &str) -> u64 {
+        self.project(root)
+            .and_then(|review| review.versions.get(path))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn bump(&mut self, root: &Path, path: &str) {
+        self.sequence += 1;
+        if let Some(review) = self.projects.get_mut(root) {
+            review.versions.insert(path.to_string(), self.sequence);
+        }
+    }
+
+    fn stamp(&mut self, root: &Path, path: &str) {
+        self.sequence += 1;
+        if let Some(review) = self.projects.get_mut(root) {
+            review.seen_at.insert(path.to_string(), self.sequence);
+        }
+    }
+
+    /// Write `path`'s authors, and its base if that changed, a moment from now.
+    fn save_soon(&mut self, root: &Path, path: &str, base: bool, cx: &mut Context<Self>) {
+        let Some(review) = self.projects.get_mut(root) else {
+            return;
+        };
         review.timers += 1;
         let timer = review.timers;
-        review.pending.insert(path.to_string(), timer);
-        cx.notify();
+        let base = base || review.pending.get(path).is_some_and(|(_, base)| *base);
+        review.pending.insert(path.to_string(), (timer, base));
         let (save_root, save_path) = (root.to_path_buf(), path.to_string());
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
@@ -335,7 +624,7 @@ impl ReviewModes {
                         .projects
                         .get(&save_root)
                         .and_then(|review| review.pending.get(&save_path))
-                        == Some(&timer);
+                        .is_some_and(|(waiting, _)| *waiting == timer);
                     waiting
                         .then(|| this.flush_one(&save_root, &save_path, cx))
                         .flatten()
@@ -349,26 +638,42 @@ impl ReviewModes {
         .detach();
     }
 
-    /// Write `path`'s waiting base now.
+    /// Write what waits for `path` now.
     fn flush_one(&mut self, root: &Path, path: &str, cx: &mut Context<Self>) -> Option<Task<()>> {
         let review = self.projects.get_mut(root)?;
-        review.pending.remove(path)?;
-        let base = review.bases.get(path).cloned()?;
+        let (_, base_changed) = review.pending.remove(path)?;
         if !review.active {
             return None;
         }
+        let base = base_changed
+            .then(|| review.bases.get(path).cloned())
+            .flatten();
+        let authorship = review
+            .authors
+            .get(path)
+            .filter(|authorship| !authorship.touches.is_empty() || authorship.deleted.is_some())
+            .cloned();
         let generation = review.generation;
         let (save_root, save_path) = (root.to_path_buf(), path.to_string());
-        let write = cx
-            .background_executor()
-            .spawn(async move { project::save_review_base(&save_root, &save_path, &base) });
+        let marks = base.is_some();
+        let write = self.queued(
+            root,
+            move || {
+                if let Some(base) = base {
+                    project::save_tracked_base(&save_root, &save_path, &base)?;
+                }
+                project::save_authorship(&save_root, &save_path, authorship.as_ref())
+            },
+            cx,
+        );
         let root = root.to_path_buf();
         Some(cx.spawn(async move |this, cx| {
             let written = write.await;
             this.update(cx, |this, cx| match written {
                 Err(message) => report(&message, cx),
                 Ok(()) => {
-                    if let Some(review) = this.projects.get_mut(&root)
+                    if marks
+                        && let Some(review) = this.projects.get_mut(&root)
                         && review.active
                         && review.generation == generation
                     {
@@ -400,73 +705,92 @@ impl ReviewModes {
         })
     }
 
-    /// A sync wrote a co-author's edits into `path`, which went from `before`
-    /// to `after` on disk, while no editor has it open: its base moves with
-    /// them (`advance`). An open file's editor carries its own base forward.
-    pub fn advance(
-        &mut self,
-        root: &Path,
-        path: &str,
-        before: &str,
-        after: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(base) = self.base_for(root, path) else {
-            return;
-        };
-        if before == after {
+    /// Ask a file or folder's tracking to follow its rename or move.
+    pub fn moved(&mut self, root: &Path, changes: &[(String, String)], cx: &mut Context<Self>) {
+        if !self.active(root) {
             return;
         }
-        let (base, _) = diff::base_after(&base, &editor_text(before), &editor_text(after));
-        self.set_base(root, path, base, cx);
+        self.flush(root, cx).detach();
+        for (from, to) in changes {
+            self.rekey(root, from, to);
+            self.stamp(root, from);
+            self.stamp(root, to);
+            self.bump(root, from);
+            self.bump(root, to);
+            let (move_root, from, to) = (root.to_path_buf(), from.clone(), to.clone());
+            self.queued_write(
+                root,
+                move || project::move_tracked_bases(&move_root, &from, &to),
+                cx,
+            );
+        }
+        // A rename of a file recorded as deleted takes that record back.
+        for (_, to) in changes {
+            let has_authors = |review: &ProjectReview| review.authors.contains_key(to);
+            if self.on(root).is_some_and(has_authors) {
+                self.save_soon(root, to, false, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn rekey(&mut self, root: &Path, from: &str, to: &str) {
+        let Some(review) = self.projects.get_mut(root) else {
+            return;
+        };
+        let renamed = |path: &str| {
+            if path == from {
+                return Some(to.to_string());
+            }
+            let rest = path.strip_prefix(from)?.strip_prefix('/')?;
+            Some(format!("{to}/{rest}"))
+        };
+        let paths: HashSet<String> = review
+            .bases
+            .keys()
+            .chain(review.authors.keys())
+            .chain(review.changes.keys())
+            .chain(review.excluded.iter())
+            .chain(review.blocked.keys())
+            .chain(review.identities.keys())
+            .filter(|path| renamed(path).is_some())
+            .cloned()
+            .collect();
+        for path in paths {
+            let Some(moved) = renamed(&path) else {
+                continue;
+            };
+            if let Some(base) = review.bases.remove(&path) {
+                review.bases.insert(moved.clone(), base);
+            }
+            if let Some(reason) = review.blocked.remove(&path) {
+                review.blocked.insert(moved.clone(), reason);
+            }
+            if let Some(identity) = review.identities.remove(&path) {
+                review.identities.insert(moved.clone(), identity);
+            }
+            if let Some(run) = review.typed.remove(&path) {
+                review.typed.insert(moved.clone(), run);
+            }
+            if let Some(steps) = review.steps.remove(&path) {
+                review.steps.insert(moved.clone(), steps);
+            }
+            if let Some(mut authors) = review.authors.remove(&path) {
+                authors.deleted = None;
+                review.authors.insert(moved.clone(), authors);
+            }
+            if let Some(change) = review.changes.remove(&path) {
+                review.changes.insert(moved.clone(), change);
+            }
+            if review.excluded.remove(&path) {
+                review.excluded.insert(moved);
+            }
+        }
     }
 }
 
-/// Whether an Overleaf sync of `root` should read its files first, for
-/// [`after_sync`]: review mode is on there.
-pub fn reviewing(root: &Path, cx: &App) -> bool {
-    try_store(cx).is_some_and(|store| store.read(cx).active(root))
-}
-
-/// Before an Overleaf sync, off the main thread: every reviewable file's
-/// text on disk, for [`after_sync`] to tell what the sync brought.
-pub fn before_sync(
-    root: &Path,
-    reviewing: bool,
-) -> Option<std::collections::BTreeMap<String, String>> {
-    reviewing
-        .then(|| project::reviewable_texts(root).ok())
-        .flatten()
-}
-
-/// After it: move the base of every file the sync pulled or merged forward
-/// with what came from Overleaf (`afterSync`). A file that was not there
-/// before is the co-author's whole: it comes in as its base. An open
-/// editor of one takes the moved base and then the file's new text.
-pub fn after_sync(
-    root: &Path,
-    before: Option<std::collections::BTreeMap<String, String>>,
-    paths: &[String],
-    cx: &mut App,
-) {
-    let (Some(before), Some(store)) = (before, try_store(cx)) else {
-        return;
-    };
-    store.update(cx, |store, cx| {
-        for path in paths {
-            if store.base_for(root, path).is_none() {
-                continue;
-            }
-            let was = before.get(path).map(String::as_str).unwrap_or("");
-            if let Ok(now) = project::read_file(root, path) {
-                store.advance(root, path, was, &now, cx);
-            }
-        }
-    });
-}
-
-/// Ask before turning review mode off with changes waiting: they stop
-/// being marked (`confirmStop`).
+/// Ask before turning tracking off with changes waiting: they stop being
+/// marked (`confirmStop`).
 pub fn confirm_stop(root: PathBuf, cx: &mut App) {
     crate::confirm::ask(
         crate::confirm::Confirm::new(t!("Stop tracking changes?"))

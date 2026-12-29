@@ -4,16 +4,15 @@
 //! one, and the commands the review bar runs.
 //!
 //! The editor holds the file's base, so accepting a change is an undo step
-//! like rejecting one (which edits the text): ⌘Z takes back either, in the
-//! order they were made, and the changes are worked out again from the base
-//! and the text, so they never disagree with what is on screen. Every base
-//! the editor moves to is written back to the store (`history::review_mode`),
-//! which saves it.
+//! like rejecting one (`decide.rs`), and the changes are worked out again
+//! from the base and the text, so they never disagree with what is on screen.
+//! Every base the editor moves to is written back to the store
+//! (`history::review_mode`), which saves it. A board, sheet or deck is
+//! decided whole.
 //!
-//! Zed's undo history holds the text's transactions alone, so an accept
-//! remembers which transaction was on top of it when it was made: ⌘Z takes
-//! the accept back while that transaction is still on top (nothing typed or
-//! undone since), and hands the key to the editor otherwise.
+//! A file changed on disk, by the Agent or anything else, is told to the
+//! store before the buffer takes it, so it is signed as theirs and not as
+//! the writer's typing.
 //!
 //! A co-author's edit that Overleaf's live editing puts in is not the
 //! writer's change: the base moves with it (`diff::advanced_base`), and when
@@ -25,7 +24,8 @@ use editor::{SelectionEffects, ToOffset as _, scroll::Autoscroll};
 use gpui::{
     App, Context, Focusable as _, IntoElement, ParentElement as _, SharedString, WeakEntity, Window,
 };
-use language::{BufferSnapshot, TransactionId};
+use language::BufferSnapshot;
+use lattice_core::project::{self as core_project, Author, Untracked};
 use lattice_editor::{
     hover::{HoverProvider, HoverTarget},
     tracked,
@@ -34,29 +34,23 @@ use lattice_i18n::{t, tc};
 use lattice_ui::ActiveLattice as _;
 
 use super::{
-    EditorPanel,
+    EditorPanel, EditorPanelEvent,
     change_card::{self, ChangeEntry},
 };
 use crate::history::review_mode::{
     diff::{self, Hunk},
-    store,
+    store::{self, Change, Source},
 };
+
+mod decide;
 
 const LAYER: &str = "review-mode";
 
-/// An accept, as an undo step: the base before and after it, and the
-/// text's transaction on top of the undo history when it was made.
-#[derive(Clone)]
-struct Step {
-    before: String,
-    after: String,
-    top: Option<TransactionId>,
-}
-
 /// The hunks' hover cards: each one's range in the buffer as it was when they
 /// were drawn (a deletion covers the character after its point), its index,
-/// and the words it took out and put in.
-type Cards = Rc<RefCell<Vec<(Range<usize>, usize, (String, String))>>>;
+/// the version of the file it was drawn from, the words it took out and put
+/// in, and who did it.
+type Cards = Rc<RefCell<Vec<(Range<usize>, usize, u64, (String, String), SharedString)>>>;
 
 #[derive(Default)]
 pub(super) struct ReviewMarks {
@@ -69,11 +63,23 @@ pub(super) struct ReviewMarks {
     current: Option<usize>,
     /// The review mode the base belongs to.
     session: Option<SharedString>,
-    undo: Vec<Step>,
-    redo: Vec<Step>,
+    undo: Vec<decide::Accepted>,
+    redo: Vec<decide::Accepted>,
     cards: Cards,
     provider: bool,
     attached: bool,
+    /// The store's version of the file the hunks were drawn from.
+    version: u64,
+    /// The buffer's version when its text was last told to the store.
+    seen_at: Option<clock::Global>,
+    /// The buffer's version right after a Visual page's edit.
+    pub(super) page_edit: Option<clock::Global>,
+    /// Who made each hunk, as the cards name them.
+    names: Vec<SharedString>,
+    /// The bar lists the project's changed files.
+    pub(super) listing: bool,
+    /// Why this file is not tracked, read when tracking came on for it.
+    pub(super) untracked: Option<Untracked>,
 }
 
 /// What the review bar shows for one editor.
@@ -82,6 +88,10 @@ pub(crate) struct BarState {
     pub count: usize,
     /// The change at the caret, if the caret is on one.
     pub index: Option<usize>,
+    /// This file was made since tracking came on.
+    pub new: bool,
+    /// Files of the project with changes waiting.
+    pub files: usize,
 }
 
 impl EditorPanel {
@@ -95,6 +105,8 @@ impl EditorPanel {
         let store = store::store(cx);
         let root = self.project_root(cx);
         store.update(cx, |store, cx| store.ensure(&root, cx));
+        let this = cx.weak_entity();
+        store.update(cx, |store, _| store.register(this));
         cx.observe(&store, |this, _, cx| this.sync_review_base(cx))
             .detach();
         self.sync_review_base(cx);
@@ -107,26 +119,122 @@ impl EditorPanel {
             return;
         };
         let root = self.project_root(cx);
-        let (base, session) = {
+        let (base, session, version) = {
             let store = store.read(cx);
-            (store.base_for(&root, &self.relative), store.session(&root))
+            (
+                store.base_for(&root, &self.relative),
+                store.session(&root),
+                store.version(&root, &self.relative),
+            )
         };
+        if self.review_marks.untracked.is_some() {
+            self.review_marks.untracked = core_project::untracked_reason(&root, &self.relative);
+        }
         if session != self.review_marks.session {
             self.review_marks.session = session;
             self.review_marks.undo.clear();
             self.review_marks.redo.clear();
-        } else if base == self.review_marks.base {
+            self.review_marks.untracked = None;
+            if self.review_marks.session.is_some() {
+                self.review_marks.untracked = core_project::untracked_reason(&root, &self.relative);
+                self.review_marks.seen_at = Some(self.buffer.read(cx).version());
+                // Edits made before this editor saw tracking.
+                self.review_seen(&self.review_text(cx), Source::Disk, cx);
+            }
+        } else if base == self.review_marks.base
+            && version == self.review_marks.version
+            && self.review_names(cx) == self.review_marks.names
+        {
+            cx.notify();
             return;
         }
         self.review_marks.base = base;
         self.recompute_review(cx);
     }
 
+    /// Tell the store what this file is now seen to hold.
+    pub(super) fn review_seen(&mut self, text: &str, source: Source, cx: &mut Context<Self>) {
+        self.review_tell(text, source, None, cx);
+    }
+
+    fn review_tell(
+        &mut self,
+        text: &str,
+        source: Source,
+        made: Option<Vec<diff::Edit>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = store::try_store(cx) else {
+            return;
+        };
+        let root = self.project_root(cx);
+        store.update(cx, |store, cx| {
+            store.observe_made(&root, &self.relative, text, source, made, cx)
+        });
+    }
+
+    /// Who made each of the hunks now drawn.
+    fn review_names(&self, cx: &App) -> Vec<SharedString> {
+        let Some(store) = store::try_store(cx) else {
+            return Vec::new();
+        };
+        let root = self.project_root(cx);
+        let store = store.read(cx);
+        self.review_marks
+            .hunks
+            .iter()
+            .map(|hunk| names(&store.authors(&root, &self.relative, hunk.from, hunk.to)))
+            .collect()
+    }
+
+    /// Why this file cannot be reviewed, if it cannot.
+    pub(super) fn review_unavailable(&self, cx: &App) -> Option<Untracked> {
+        let root = self.project_root(cx);
+        store::try_store(cx)
+            .and_then(|store| store.read(cx).blocked(&root, &self.relative))
+            .or(self.review_marks.untracked)
+    }
+
     /// The buffer changed: the changes are worked out again.
     pub(super) fn review_edited(&mut self, cx: &mut Context<Self>) {
+        if self.review_marks.session.is_none() {
+            return;
+        }
+        let source = if self.structured.is_some() {
+            Source::Page
+        } else if self.buffer.read(cx).peek_redo_stack().is_some() {
+            // Typing empties the redo stack.
+            Source::Undone
+        } else {
+            Source::Typed
+        };
+        // A board's, sheet's or deck's page rewrites its whole source.
+        let made = self.review_made(cx).filter(|_| source != Source::Page);
+        self.review_tell(&self.review_text(cx), source, made, cx);
         if self.review_marks.base.is_some() {
             self.recompute_review(cx);
         }
+    }
+
+    /// What the buffer did since its text was last told to the store. None
+    /// after a Visual page's edit: that replaces one stretch worked out from
+    /// two texts (`minimal_change`), so it says no more than they do.
+    fn review_made(&mut self, cx: &App) -> Option<Vec<diff::Edit>> {
+        let buffer = self.buffer.read(cx);
+        let version = buffer.version();
+        let since = self.review_marks.seen_at.replace(version.clone())?;
+        if self.review_marks.page_edit.take() == Some(version) {
+            return None;
+        }
+        Some(
+            buffer
+                .edits_since::<usize>(&since)
+                .map(|edit| diff::Edit {
+                    range: edit.old,
+                    insert: buffer.text_for_range(edit.new).collect(),
+                })
+                .collect(),
+        )
     }
 
     /// Overleaf's live editing replaced `before` with the buffer's text: the
@@ -136,6 +244,7 @@ impl EditorPanel {
             return;
         };
         let after = self.buffer.read(cx).text();
+        self.review_seen(&after, Source::Coauthor, cx);
         let (advanced, touched) = diff::base_after(&base, before, &after);
         if advanced != base {
             // A co-author's edit is no undo step of the writer's.
@@ -167,9 +276,18 @@ impl EditorPanel {
     fn recompute_review(&mut self, cx: &mut Context<Self>) {
         let text = self.buffer.read(cx).text();
         let hunks = match &self.review_marks.base {
-            Some(base) => diff::hunks(base, &text),
-            None => Vec::new(),
+            Some(base) if self.structured.is_none() => diff::hunks(base, &text),
+            _ => Vec::new(),
         };
+        self.review_marks.hunks = hunks;
+        let version = store::try_store(cx).map_or(0, |store| {
+            store
+                .read(cx)
+                .version(&self.project_root(cx), &self.relative)
+        });
+        self.review_marks.version = version;
+        let authors = self.review_names(cx);
+        let hunks = std::mem::take(&mut self.review_marks.hunks);
         let mut cards = Vec::new();
         if let Some(base) = &self.review_marks.base {
             for (index, hunk) in hunks.iter().enumerate() {
@@ -184,7 +302,13 @@ impl EditorPanel {
                     hunk.removed(base).to_string(),
                     hunk.added(&text).to_string(),
                 );
-                cards.push((hunk.from..end, index, change));
+                cards.push((
+                    hunk.from..end,
+                    index,
+                    version,
+                    change,
+                    authors.get(index).cloned().unwrap_or_default(),
+                ));
             }
         }
         *self.review_marks.cards.borrow_mut() = cards;
@@ -200,6 +324,7 @@ impl EditorPanel {
         }
         self.review_marks.text = text;
         self.review_marks.hunks = hunks;
+        self.review_marks.names = authors;
         self.draw_review(cx);
         cx.notify();
     }
@@ -241,11 +366,26 @@ impl EditorPanel {
     /// The review bar's count and the change at the caret, while review mode
     /// is on for this file.
     pub(crate) fn review_bar_state(&self, cx: &App) -> Option<BarState> {
-        self.review_marks.base.as_ref()?;
+        self.review_marks.session.as_ref()?;
+        let store = store::try_store(cx)?;
+        let root = self.project_root(cx);
+        let store = store.read(cx);
+        let files = store.changes(&root).len();
+        let change = store.change(&root, &self.relative);
+        // On for the Agent's changes alone, the bar shows when some wait.
+        if store.automatic(&root) && files == 0 {
+            return None;
+        }
         let head = self.review_caret(cx);
         Some(BarState {
-            count: self.review_marks.hunks.len(),
+            // A page's changes are one: the whole file.
+            count: match self.structured {
+                Some(_) => usize::from(change == Some(Change::Edited)),
+                None => self.review_marks.hunks.len(),
+            },
             index: diff::hunk_at(&self.review_marks.hunks, head, false),
+            new: change == Some(Change::New),
+            files,
         })
     }
 
@@ -291,17 +431,49 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) {
         let (tail, head) = self.selection_offsets(cx);
-        let Some(index) = diff::step_from(
-            &self.review_marks.hunks,
-            tail.min(head)..tail.max(head),
-            head,
-            forward,
-        ) else {
+        let (from, to) = (tail.min(head), tail.max(head));
+        let hunks = &self.review_marks.hunks;
+        let here = diff::hunk_at(hunks, head, false)
+            .map_or(from..to, |index| hunks[index].from..hunks[index].to);
+        let next = diff::step_from(hunks, from..to, head, forward).map(|index| hunks[index]);
+        // Past the last change (or with none here), on to the next file.
+        let wrapped = next.is_none_or(|hunk| {
+            (hunk.from..hunk.to) == here
+                || (forward && hunk.from < here.start)
+                || (!forward && hunk.from > here.start)
+        });
+        if wrapped && let Some(path) = self.review_neighbour(forward, cx) {
+            cx.emit(EditorPanelEvent::OpenFile { path });
+            return;
+        }
+        let Some(hunk) = next else {
             return;
         };
-        let hunk = self.review_marks.hunks[index];
         self.goto_hunk(hunk, window, cx);
         window.focus(&self.editor.focus_handle(cx), cx);
+    }
+
+    /// The changed file after (or before) this one that can be opened.
+    fn review_neighbour(&self, forward: bool, cx: &App) -> Option<String> {
+        let store = store::try_store(cx)?;
+        let paths: Vec<String> = store
+            .read(cx)
+            .changes(&self.project_root(cx))
+            .into_iter()
+            .filter(|(path, change)| *change != Change::Deleted && *path != self.relative)
+            .map(|(path, _)| path)
+            .collect();
+        let after = |path: &&String| path.as_str() > self.relative.as_str();
+        if forward {
+            paths.iter().find(after).or_else(|| paths.first())
+        } else {
+            paths
+                .iter()
+                .rev()
+                .find(|path| !after(path))
+                .or_else(|| paths.last())
+        }
+        .cloned()
     }
 
     /// Accept (or reject) the change at the caret, then go to the next.
@@ -342,6 +514,12 @@ impl EditorPanel {
             self.accept_review_base(diff::accepted_base(&base, &text, &hunk), cx);
         } else {
             let edit = diff::reject_edit(&base, &hunk);
+            let mut next = text.clone();
+            next.replace_range(edit.range.clone(), &edit.insert);
+            let root = self.project_root(cx);
+            store::store(cx).update(cx, |store, _| {
+                store.decided(&root, &self.relative, &text, &next)
+            });
             self.buffer.update(cx, |buffer, cx| {
                 buffer.edit([(edit.range, edit.insert)], None, cx);
             });
@@ -361,96 +539,21 @@ impl EditorPanel {
             self.goto_hunk(next, window, cx);
         }
     }
+}
 
-    /// Accept every change: the base becomes the text. One undo step.
-    pub(super) fn review_accept_all(&mut self, cx: &mut Context<Self>) {
-        if self.review_marks.hunks.is_empty() {
-            return;
-        }
-        let text = self.review_marks.text.clone();
-        self.accept_review_base(text, cx);
-    }
-
-    /// Reject every change: the text goes back to the base. One undo step.
-    pub(crate) fn review_reject_all(&mut self, cx: &mut Context<Self>) {
-        if self.drafting(cx) {
-            return;
-        }
-        let Some(base) = self.review_marks.base.clone() else {
-            return;
-        };
-        if self.review_marks.hunks.is_empty() {
-            return;
-        }
-        let edits = diff::reject_all_edits(&base, &self.review_marks.hunks);
-        self.buffer.update(cx, |buffer, cx| {
-            buffer.edit(
-                edits.into_iter().map(|edit| (edit.range, edit.insert)),
-                None,
-                cx,
-            );
-        });
-        self.recompute_review(cx);
-    }
-
-    /// The writer's accept: the base becomes `base`, one undo step.
-    fn accept_review_base(&mut self, base: String, cx: &mut Context<Self>) {
-        let Some(before) = self.review_marks.base.clone() else {
-            return;
-        };
-        if before == base {
-            return;
-        }
-        let top = self.undo_top(cx);
-        self.review_marks.undo.push(Step {
-            before,
-            after: base.clone(),
-            top,
-        });
-        self.review_marks.redo.clear();
-        self.store_review_base(base, cx);
-        self.recompute_review(cx);
-    }
-
-    fn undo_top(&self, cx: &App) -> Option<TransactionId> {
-        self.buffer
-            .read(cx)
-            .peek_undo_stack()
-            .map(|entry| entry.transaction_id())
-    }
-
-    /// ⌘Z: take back the last accept, while nothing was typed or undone
-    /// since it. False hands the key to the editor.
-    pub(super) fn review_undo(&mut self, cx: &mut Context<Self>) -> bool {
-        let top = self.undo_top(cx);
-        let Some(step) = self.review_marks.undo.last().cloned() else {
-            return false;
-        };
-        if step.top != top || self.review_marks.base.as_deref() != Some(step.after.as_str()) {
-            return false;
-        }
-        self.review_marks.undo.pop();
-        self.review_marks.redo.push(step.clone());
-        self.store_review_base(step.before, cx);
-        self.recompute_review(cx);
-        true
-    }
-
-    /// ⇧⌘Z: make the accept taken back again, while the text is as it was.
-    pub(super) fn review_redo(&mut self, cx: &mut Context<Self>) -> bool {
-        let top = self.undo_top(cx);
-        let Some(step) = self.review_marks.redo.last().cloned() else {
-            return false;
-        };
-        if step.top != top || self.review_marks.base.as_deref() != Some(step.before.as_str()) {
-            return false;
-        }
-        self.review_marks.redo.pop();
-        self.review_marks.undo.push(step.clone());
-        self.store_review_base(step.after, cx);
-        self.recompute_review(cx);
-        true
-    }
+/// Who made a change, every name it has.
+pub(super) fn names(authors: &[Author]) -> SharedString {
+    authors
+        .iter()
+        .map(|author| match author {
+            Author::You => tc!("the writer, as the author of a tracked change", "You").to_string(),
+            Author::Agent => t!("Agent").to_string(),
+            Author::Client(name) => name.clone(),
+            Author::Outside => t!("Outside Lattice").to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+        .into()
 }
 
 /// The hover card over one of the writer's changes.
@@ -463,16 +566,17 @@ impl HoverProvider for ReviewCards {
     fn target(&self, _: &BufferSnapshot, offset: usize, _: &App) -> Option<HoverTarget> {
         let cards = self.cards.borrow();
         // One card per hunk: a replacement's two halves are accepted together.
-        let (range, index, change) = cards
+        let (range, index, version, change, author) = cards
             .iter()
-            .find(|(range, _, _)| range.start <= offset && offset < range.end)?
+            .find(|(range, ..)| range.start <= offset && offset < range.end)?
             .clone();
         let panel = self.panel.clone();
         Some(HoverTarget {
             range,
             id: "review-change",
             card: Rc::new(move |_, _, cx| {
-                review_card(index, &change, &panel, cx).into_any_element()
+                let shown = (index, version);
+                review_card(shown, &change, author.clone(), &panel, cx).into_any_element()
             }),
         })
     }
@@ -480,8 +584,9 @@ impl HoverProvider for ReviewCards {
 
 /// The writer's change, with Accept and Reject for it alone.
 fn review_card(
-    index: usize,
+    (index, version): (usize, u64),
     (removed, added): &(String, String),
+    author: SharedString,
     panel: &WeakEntity<EditorPanel>,
     cx: &App,
 ) -> impl IntoElement {
@@ -489,14 +594,19 @@ fn review_card(
         let panel = panel.clone();
         move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
             panel
-                .update(cx, |panel, cx| panel.review_decide(index, accept, None, cx))
+                .update(cx, |panel, cx| {
+                    // A card left up over a text since changed decides nothing.
+                    if panel.review_marks.version == version {
+                        panel.review_decide(index, accept, None, cx)
+                    }
+                })
                 .ok();
         }
     };
     let (accept, reject) = change_card::actions("review-change-accept", "review-change-reject");
     let change = ChangeEntry {
         dot: cx.palette().accent,
-        author: tc!("the writer, as the author of a tracked change", "You").into(),
+        author,
         age: None,
         removed: removed.clone(),
         added: added.clone(),

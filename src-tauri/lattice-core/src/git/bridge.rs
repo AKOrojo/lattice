@@ -19,8 +19,12 @@ use super::{
 };
 use crate::commands;
 use base64::Engine;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Output};
+
+/// Files a sync wrote, each with its text before and after (`None`: no file).
+pub type Written = BTreeMap<String, (Option<String>, Option<String>)>;
 
 /// The remote this sync owns. Named for what it is, so it cannot collide with
 /// a remote the writer set up themselves (`origin`, or `overleaf`).
@@ -29,6 +33,10 @@ const REMOTE: &str = "overleaf-git";
 /// What one sync moved.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
+    /// Each file a first checkout into an empty history put here, with its text
+    /// before and after. Nothing for a merge, which moves
+    /// HEAD, which tracked changes read for themselves.
+    pub written: Written,
     /// Files the merge brought in, or changed.
     pub pulled: Vec<String>,
     /// Files in the commits that went up.
@@ -247,6 +255,11 @@ pub fn sync(root: &Path, url: &str, token: &str) -> Result<Outcome, String> {
             .unwrap_or_else(|_| branch.clone());
         git_run(root, &["checkout", "--quiet", "-B", &local, &remote])?;
         outcome.pulled = names(root, &["ls-tree", "-r", "-z", "--name-only", &remote])?;
+        // Read from what was just checked out: asking Git for each file of a
+        // whole project would start it once per file.
+        outcome.written = (outcome.pulled.iter())
+            .map(|path| (path.clone(), (None, std::fs::read_to_string(root.join(path)).ok())))
+            .collect();
         return Ok(outcome);
     }
 
