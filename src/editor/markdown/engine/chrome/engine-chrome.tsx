@@ -12,6 +12,7 @@ import { ENGINE_SHORTCUTS } from "../engine-shortcuts";
 import { BlockEscapeKey, BlockKeys } from "../block-keys";
 import { BlockSelectionKeymap } from "../block-selection";
 import { BlockControls, BlockMoveKeymap } from "./block-controls";
+import { AnnotationMargin } from "./annotation-margin";
 import { BlockMarquee } from "./block-marquee";
 import { DrawnCaret } from "../drawn-caret";
 import { DrawnSelection } from "../drawn-selection";
@@ -24,7 +25,8 @@ import { imagePasteExtension } from "./image-paste";
 import { EngineInputRules } from "./input-rules";
 import { LinkEditor, LinkHoverCard, requestLinkEditor } from "./link-chrome";
 import { EmojiPickerPopover, ImageFilePicker } from "./pickers";
-import { ChangePopover, CommentCard, CommentComposer } from "./review-chrome";
+import { CommentCard } from "./comment-popover";
+import { ChangePopover, CommentComposer } from "./review-chrome";
 import {
   CitationMenu, WikiLinkMenu, citationExtension, paperDropExtension, wikiLinkExtension, type PageSuggestion,
 } from "./references";
@@ -88,6 +90,7 @@ export function EngineChrome({ editor, chrome, layer }: { editor: Editor; chrome
       <LinkHoverCard editor={editor} host={chrome.host} />
       <EmojiPickerPopover editor={editor} host={chrome.host} />
       <ImageFilePicker editor={editor} host={chrome.host} />
+      <AnnotationMargin editor={editor} layer={layer} />
       <CommentCard editor={editor} host={chrome.host} />
       <ChangePopover editor={editor} host={chrome.host} />
       <CommentComposer editor={editor} host={chrome.host} />
