@@ -237,7 +237,10 @@ main.home-page ul li a:first-child:hover { text-decoration: underline; }
 <h2 id="限时起草">限时起草<a class="anchor" href="#限时起草" aria-hidden="true">#</a></h2>
 <p>在 Mac 版里，你可以把一个文件锁成“一段时间内只能往后写”。
 从编辑器的 <strong>⋯</strong> 菜单、命令面板（<strong>⌘K</strong>）或<strong>编辑</strong>菜单选<strong>限时起草…</strong>，选 5 到 90 分钟或<strong>不限时</strong>，点<strong>开始</strong>。
-从光标处开始写，任何文字文件（<code>.tex</code>、<code>.md</code>、<code>.typ</code>、<code>.txt</code> 等）都可以；<code>.tex</code> 文件可以直接在 LaTeX 可视化视图里写，其他可视化视图和预览会先切到源码，结束后切回。</p>
+从光标处开始写，任何文字文件（<code>.tex</code>、<code>.md</code>、<code>.typ</code>、<code>.txt</code> 等）都可以。
+Markdown 文件可以直接在预览或分栏的页面里写，<code>.tex</code> 文件可以直接在 LaTeX 可视化视图里写；其他可视化视图和预览（例如 HTML 预览）会先切到源码，结束后切回。
+在 Markdown 页面里，打 <code>## </code>、<code>- </code> 这类标记和在源码里一样生效；格式按钮、拖动段落和自动替换标点在起草时停用。
+页面里不弹出 <code>/</code>、<code>[[</code>、<code>@</code> 菜单，表格里不能加行，单元格里不能换行。</p>
 <p>起草期间：</p>
 <ul>
 <li>打字、输入法、<strong>回车</strong>和粘贴会把文字加在写入点。不能删除、剪切、撤销、替换或改动已经写下的字。查看、选中、复制和查找照常。</li>
