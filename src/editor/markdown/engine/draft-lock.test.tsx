@@ -428,6 +428,25 @@ describe("where a draft starts, and what it writes there", () => {
     expect(written).toBe("intro\\\n new\n");
   });
 
+  it("leaves no backslash when Enter follows a Shift+Enter and a space", async () => {
+    const page = run(null, "intro\n");
+    await page.settle();
+    act(() => { page.editor.commands.setTextSelection(endOfFirst(page.editor)); });
+    await page.lock();
+    act(() => { page.step({ kind: "enter", shift: true }); page.step(type(" ")); });
+    await page.settle();
+    act(() => { page.step(enter); page.step(type("new")); });
+    await page.settle();
+    await page.settle();
+    expect(page.violations).toEqual([]);
+    expect(page.file.text).toBe("intro\n\nnew\n");
+  });
+
+  it.each(["_it_", "**Note:**"])("adds no space before punctuation typed after %s", async (line) => {
+    const written = await drafted(`${line}\n`, endOfFirst, (page) => page.step(type(",")));
+    expect(written).toBe(`${line},\n`);
+  });
+
   it.each(["see", "word ".repeat(120) + "see"])("starts after a citation just inserted after %#", async (line) => {
     const written = await drafted(`${line}\n`, (editor) => {
       editor.commands.setTextSelection(endOfFirst(editor));

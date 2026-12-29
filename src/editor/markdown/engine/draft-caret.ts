@@ -29,7 +29,8 @@ export function blockAbove(doc: PmNode, map: SourceMap, limit: (child: number, e
 
 /** Where words would go in the file, and what has to precede them there. */
 /** `cut` is the page without a line break the file lacks, which is then typed like any new one. */
-export type Place = { at: number; lead: string; cut?: { doc: PmNode; pos: number } };
+/** `guard` marks a `lead` the file does not miss: only a word typed against the point needs it. */
+export type Place = { at: number; lead: string; guard?: boolean; cut?: { doc: PmNode; pos: number } };
 
 /**
  * The place for words typed on the empty textblock at `head`, as the serializer
@@ -163,13 +164,9 @@ export function caretPlace(doc: PmNode, map: SourceMap, head: number): Place | n
   return wordsAt(doc, map, pos, guess);
 }
 
-function caretOffset(doc: PmNode, map: SourceMap, head: number): number | null {
-  return caretPlace(doc, map, head)?.at ?? null;
-}
-
 /** The same place as the (row, column) the host is told. */
 export function caretRowColumn(doc: PmNode, map: SourceMap, head: number): [number, number] | null {
-  const offset = caretOffset(doc, map, head);
+  const offset = caretPlace(doc, map, head)?.at;
   if (offset == null) return null;
   const lines = source(map).slice(0, offset).split("\n");
   return [lines.length - 1, lines.at(-1)!.length];
