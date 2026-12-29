@@ -42,7 +42,11 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     if (!editor || editor.isDestroyed || !host.baseline) return;
     // A line of spaces is an empty one to the file; show it as one.
     const spaces = editor.state.selection.empty ? spacesOnly(editor.state.doc, editor.state.selection.from) : null;
-    if (spaces) editor.view.dispatch(editor.state.tr.delete(spaces.from, spaces.to).setMeta(CANONICAL, true).setMeta("addToHistory", false));
+    if (spaces) {
+      editor.view.dispatch(editor.state.tr.delete(spaces.from, spaces.to).setMeta(CANONICAL, true).setMeta("addToHistory", false));
+      // The block around it keeps its place in the file.
+      host.baseline = adoptNodes(host.baseline, editor.state.doc);
+    }
     const { state } = editor;
     const pos = draftPosition(state.doc, around.sourceMap(host), at);
     const transaction = state.tr.setMeta(CANONICAL, true).setMeta("addToHistory", false);
@@ -58,7 +62,11 @@ export function draftHost<Host extends DraftHost>(around: Surroundings<Host>) {
     // the file holds (a list item, quote line, heading, cell or code block).
     const held = mine && (!onEmpty || inTable(state.doc, from) || emptyLine(state.doc, map!, from) != null);
     const stripped = onEmpty && !held && (mine || lineBefore(state.doc, from) === pos) ? withoutEmptyLine(state.doc, from) : null;
-    if (held) {
+    if (mine && here!.cut) {
+      // The file ends the line before the break: the break is typed with the first words.
+      caret = from;
+      written = here!.cut;
+    } else if (held) {
       caret = from;
       written = { doc: state.doc, pos: from };
     } else if (stripped) {

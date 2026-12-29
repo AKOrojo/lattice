@@ -8,6 +8,7 @@
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Transform } from "@tiptap/pm/transform";
 import { inTable, lineBefore, lineIsEmpty } from "./draft-lock";
+import { wordsAt } from "./draft-probe";
 import { adoptNodes, serializeMarkdown } from "./markdown-document";
 import { SourceMap } from "./source-map";
 
@@ -38,7 +39,8 @@ function offsetAt(map: SourceMap, pos: number): number | null {
 }
 
 /** Where words would go in the file, and what has to precede them there. */
-export type Place = { at: number; lead: string };
+/** `cut` is the page without a line break the file lacks, which is then typed like any new one. */
+export type Place = { at: number; lead: string; cut?: { doc: PmNode; pos: number } };
 
 /**
  * The place for words typed on the empty textblock at `head`, as the serializer
@@ -136,6 +138,14 @@ export function caretPlace(doc: PmNode, map: SourceMap, head: number): Place | n
   let pos = head;
   if (lineIsEmpty(doc, head)) {
     const $head = doc.resolve(head);
+    if ($head.parent.content.size) {
+      // After a line break: just past it where the file has it, else a new line at the break.
+      const kept = wordsAt(doc, map, head, null);
+      if (kept != null) return plain(kept);
+      const cut = new Transform(doc).delete(head - 1, head).doc;
+      const place = caretPlace(cut, new SourceMap(cut, adoptNodes(map.baseline, cut), map.text), head - 1);
+      return place && { ...place, cut: place.cut ?? { doc: cut, pos: head - 1 } };
+    }
     const above = $head.depth === 1 && !$head.parent.content.size ? blockAbove(doc, map, (child) => child < $head.index(0)) : null;
     if (above) return plain(above.end);
     // An empty cell of a padded table has its own place; the line above it is another cell.
@@ -150,14 +160,15 @@ export function caretPlace(doc: PmNode, map: SourceMap, head: number): Place | n
   const trailing = beforeSpace(doc, map, pos);
   // Seen from the line below, the space is behind the point already.
   if (trailing) return pos === head ? trailing : plain(trailing.at);
-  const offset = offsetAt(map, pos);
-  if (offset == null) return null;
+  let guess = offsetAt(map, pos);
   const $pos = doc.resolve(pos);
-  if (!$pos.parent.isTextblock || $pos.pos !== $pos.end()) return plain(offset);
-  const rest = source(map).slice(offset);
-  // Past the closing fence only from the line below: at the code's end the caret is still inside it.
-  const closing = ($pos.parent.type.spec.code ? (pos === head ? null : FENCE) : CLOSING)?.exec(rest);
-  return plain(offset + (closing?.[0].length ?? 0));
+  if (guess != null && $pos.parent.isTextblock && $pos.pos === $pos.end()) {
+    const rest = source(map).slice(guess);
+    // Past the closing fence only from the line below: at the code's end the caret is still inside it.
+    const closing = ($pos.parent.type.spec.code ? (pos === head ? null : FENCE) : CLOSING)?.exec(rest);
+    guess += closing?.[0].length ?? 0;
+  }
+  return plain(wordsAt(doc, map, pos, guess));
 }
 
 export function caretOffset(doc: PmNode, map: SourceMap, head: number): number | null {
