@@ -152,6 +152,15 @@ function parseRanges(text: string, schema: Schema, context: string, options: Ope
   return documentBlocks(tree.children, source, text.length, parseOptions);
 }
 
+/** One block's Markdown read on its own, with the file's definitions, and not kept. */
+export function readFragment(source: string, schema: Schema, baseline: MarkdownBaseline, first: boolean): PmNode[] | null {
+  try {
+    return parseBlocks(source, schema, definitionContext(baseline.labels), first, baseline.options).entries.map((entry) => entry.node);
+  } catch {
+    return null;
+  }
+}
+
 function nodeFromJSON(schema: Schema, json: JSONContent, source: string): PmNode {
   try {
     const node = schema.nodeFromJSON(json);

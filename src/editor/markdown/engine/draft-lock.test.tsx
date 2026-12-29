@@ -418,13 +418,13 @@ describe("where a draft starts, and what it writes there", () => {
     expect(written).toBe("intro\\\nnew\n");
   });
 
-  it("starts after a citation just inserted", async () => {
-    const written = await drafted("see\n", (editor) => {
+  it.each(["see", "word ".repeat(120) + "see"])("starts after a citation just inserted after %#", async (line) => {
+    const written = await drafted(`${line}\n`, (editor) => {
       editor.commands.setTextSelection(endOfFirst(editor));
-      editor.commands.insertContent({ type: "latticeCitation", attrs: { label: "@key", href: "paper.md" } });
+      editor.commands.insertContent({ type: "latticeCitation", attrs: { label: "@key", href: PAPER } });
       return editor.state.selection.from;
     }, (page) => page.step(type("new")));
-    expect(written).toBe("see[@key](paper.md)new\n");
+    expect(written).toBe(`${line}[@key](${PAPER})new\n`);
   });
 
   it("starts a new quote line from a line of spaces", async () => {
@@ -463,8 +463,10 @@ describe("where a draft starts, and what it writes there", () => {
   });
 });
 
+const PAPER = ".research/papers/x/paper.md";
+
 /** Markup a caret can stand against: breaks, links, emphasis, code, quotes, lists, a table, a citation and an image. */
-const EVERYWHERE = "# Title with **bold**\n\nFirst line\\\nsecond, a [link](u) and `code` here.\n\n[link](u) opens this line  \n**bold** after two spaces, *it* [@doe](p.md) ![alt](a.png) end.\n\n> quoted *words*\n> next **bold** line\n\n- item **one**\n- two [x](y) `z` end\n  - child\n\n1. first\\\n   more\n\n| a | b |\n|---|---|\n| c **d** | [e](f) |\n\n```\ncode\n```\n";
+const EVERYWHERE = "# Title with **bold**\n\nFirst line\\\nsecond, a [link](u) and `code` here.\n\n[link](u) opens this line  \n**bold** after two spaces, *it* [@doe](.research/papers/x/paper.md) ![alt](a.png) end.\n\n> quoted *words*\n> next **bold** line\n\n- item **one**\n- two [x](y) `z` end\n  - child\n\n1. first\\\n   more\n\n| a | b |\n|---|---|\n| c **d** | [e](f) |\n\n```\ncode\n```\n\n**Note:**\n\n_it_\n\n> **foo (bar)**\n\nnoted[^1] before **bold** and [link](u)\n\n[^1]: the note\n";
 
 /** Each character, atom and block edge of a page with its marks, and how many of them precede `caret`. */
 function shown(doc: Editor["state"]["doc"], caret = -1) {
@@ -491,17 +493,19 @@ function shown(doc: Editor["state"]["doc"], caret = -1) {
 }
 
 describe("starting a draft at any caret position", () => {
-  it("writes the word at the caret and leaves the rest as it was, at every position", async () => {
+  it("writes the word at the caret, or on a new line, and leaves the rest as it was, at every position", async () => {
     const first = run(null, EVERYWHERE);
     await first.settle();
-    const positions: number[] = [];
+    const cases: { position: number; newLine: boolean }[] = [];
     first.editor.state.doc.descendants((node, pos) => {
       if (!node.inlineContent) return true;
-      for (let at = pos + 1; at <= pos + 1 + node.content.size; at += 1) positions.push(at);
+      for (let at = pos + 1; at <= pos + 1 + node.content.size; at += 1) cases.push({ position: at, newLine: false });
+      const $pos = first.editor.state.doc.resolve(pos);
+      if (!node.type.spec.code && $pos.parent.type.spec.tableRole == null) cases.push({ position: pos + 1 + node.content.size, newLine: true });
       return false;
     });
     const failures: string[] = [];
-    for (const position of positions) {
+    for (const { position, newLine } of cases) {
       cleanup();
       const page = run(null, EVERYWHERE);
       await page.settle();
@@ -510,19 +514,28 @@ describe("starting a draft at any caret position", () => {
       const formats = ($pos.nodeBefore?.marks ?? []).map((mark) => mark.type.name);
       act(() => { page.editor.commands.setTextSelection(position); });
       await page.lock();
-      act(() => page.step({ kind: "type", text: "zq" }));
+      act(() => {
+        if (newLine) page.step(enter);
+        page.step({ kind: "type", text: "zq" });
+      });
       await page.settle();
       await page.settle();
       const opened = openMarkdown(page.file.text, page.editor.schema, {});
       const after = "unavailable" in opened ? [] : shown(opened.doc).tokens;
-      const word = after.slice(before.index, before.index + 2);
-      const rest = [...after.slice(0, before.index), ...after.slice(before.index + 2)];
+      const at = after.findIndex((token, index) => token.startsWith("z|") && after[index + 1]?.startsWith("q|"));
+      const word = after.slice(at, at + 2);
+      // What is new is one run: the word, and for a new line the blocks around it.
+      const added = after.length - before.tokens.length;
+      // After formatting that a letter would undo, the word needs a space of its own.
+      const spaced = !newLine && at === before.index + 1 && after[before.index] === " |";
+      const from = newLine || spaced ? before.index : at;
+      const onlyAdded = [0, 1, 2, 3].some((shift) => [...after.slice(0, from + shift), ...after.slice(from + shift + added)].join(" ") === before.tokens.join(" "));
       const holds = page.violations.length === 0
-        && word.map((token) => token.split("|")[0]).join("") === "zq"
-        && word.every((token) => token.split("|")[1]!.split(",").every((mark) => !mark || formats.includes(mark)))
-        && rest.join(" ") === before.tokens.join(" ");
-      if (!holds) failures.push(`${position} after ${JSON.stringify($pos.parent.textBetween(0, $pos.parentOffset, " ", "@"))}: ${JSON.stringify(page.file.text === EVERYWHERE ? "unchanged" : page.file.text.split("\n").find((line) => line.includes("zq")) ?? page.file.text)}`);
+        && at >= 0 && (newLine ? at >= before.index : spaced ? added === 3 : at === before.index && added === 2)
+        && word.every((token) => token.split("|")[1]!.split(",").every((mark) => !mark || (!newLine && formats.includes(mark))))
+        && onlyAdded;
+      if (!holds) failures.push(`${position}${newLine ? " Enter" : ""} after ${JSON.stringify($pos.parent.textBetween(0, $pos.parentOffset, " ", "@"))}: ${JSON.stringify(page.file.text === EVERYWHERE ? "unchanged" : page.file.text.split("\n").find((line) => line.includes("zq")) ?? page.file.text)}`);
     }
     expect(failures.join("\n")).toBe("");
-  }, 240_000);
+  }, 280_000);
 });

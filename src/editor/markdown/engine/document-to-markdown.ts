@@ -14,7 +14,7 @@ import { INLINE_HTML_TAGS } from "./inline-syntax";
 import { parseRow } from "./media-row";
 import { citationKey, displayMathTex, SINGLE_LINE_DISPLAY } from "./markdown-to-document";
 import { writeOpenTag, type ComponentProp } from "./mdx-components";
-import { semanticKey } from "./semantic-key";
+import { lostBreak, semanticKey } from "./semantic-key";
 import { inferPaperSpans, sameSpans, writeLayoutMarker, type Span } from "./table-spans";
 
 /** A minimal mdast node shape; see the note on `Positioned` in markdown-to-document. */
@@ -227,7 +227,14 @@ type Leaf = { node: MdNode; marks: readonly PmMark[]; source?: PmMark };
 
 /** Inline content: flatten to leaves carrying their marks, then nest marks back into mdast parents. */
 function phrasing(parent: PmNode): MdNode[] {
-  return nest(collapseSourceRuns(trimLineEnd(leaves(parent))), []);
+  // A backslash written for a break that ends the line would read back as text.
+  let end = parent.content.size;
+  while (end) {
+    const last = parent.childBefore(end).node!;
+    if (!lostBreak(last.type.name, last.attrs.markup)) break;
+    end -= 1;
+  }
+  return nest(collapseSourceRuns(trimLineEnd(leaves(parent.cut(0, end)))), []);
 }
 
 /**
