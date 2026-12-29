@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::Steps;
 use crate::scenario::Run;
-use crate::{editor_panel::EditorPanel, native, settings, shell::trellis_layout::file_key};
+use crate::{editor_panel::EditorPanel, settings, shell::trellis_layout::file_key};
 
 /// The documents this module opens, in the order it opens them.
 const FILES: [&str; 3] = ["cap-a", "cap-b", "cap-c"];
@@ -155,11 +155,21 @@ impl Run {
         let mut editors: Vec<(String, Entity<EditorPanel>)> =
             vec![("tab-cap/cap-a.md".into(), first.clone())];
         self.flushed(cx).await;
-        let native = self.native(cx)?;
-        native::send_key(native, 'x', false)?;
-        self.flushed(cx).await;
-        self.frame_after_input(cx).await?;
-        let typed = cx.update(|cx| first.read(cx).is_dirty(cx));
+        // A Markdown file opens as its web page, which takes keys once drawn and reports the
+        // edit some time after the key.
+        self.wait_for(cx, Duration::from_secs(40), |_, cx| {
+            first
+                .read(cx)
+                .markdown_document()
+                .is_some_and(|document| document.read(cx).is_drawn())
+        })
+        .await;
+        self.press(cx, 'x', false).await?;
+        let typed = self
+            .wait_for(cx, Duration::from_secs(5), |_, cx| {
+                first.read(cx).is_dirty(cx)
+            })
+            .await;
         // Up to the cap (the edited tab is spared), then one more.
         let second = self.open(cx, &path("cap-b"), Some(1))?;
         editors.push(("tab-cap/cap-b.md".into(), second));
