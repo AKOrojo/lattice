@@ -44,6 +44,9 @@
  *   tex:unused        { labels, citations }   what nothing uses (empty while TexLab reports it)
  *   tex:outline       { nodes, rootPath, pdf }   the manuscript's outline for the rail, and its PDF's token
  *   tex:annotations   { comments, author, draft }   the file's local annotations, who signs a reply, the passage being noted
+ *   tex:draft         { point, source }  a draft's writing point (UTF-16) in the file's text, or
+ *                     null (also `doc:open`'s `draft`)
+ *   tex:draft-card                      the start card is up: keep the caret line clear of it
  *   md:presence       { cursors }       co-authors' Overleaf carets (also `doc:open`'s `presence`)
  *   tex:overleaf      { threads, anchors, hues, mode, canAct }   a linked Overleaf project's threads on the
  *                     file, for their marks and margin review (also `doc:open`'s `overleaf`)
@@ -56,7 +59,11 @@
  *                     for the source's paper drop (`shared/paper-drag.ts`, `src/editor/paper-drop.ts`)
  * Page to host:
  *   md:change         { source, base, join }  the whole file after an edit made against `base`;
- *                     `join` when the page's history counts it in the previous edit's undo group
+ *                     `join` when the page's history counts it in the previous edit's undo group;
+ *                     during a draft also `at`, the writing point in `base`, and `replaced`, the letter
+ *                     a held key's accent replaced just before it (`draft-gate.ts`)
+ *   tex:draft-refused { kind }          a draft made "delete", "cut" or "undo" do nothing
+ *   tex:draft-composing { composing }
  *   md:undo, md:redo
  *   md:caret          { line, column }  1-based, in the file
  *   md:open-path      { path }          an `\input`'s file, or a figure's
@@ -100,6 +107,8 @@ import { latexVisualDataChanged, type LatexVisualHost } from "../../../src/edito
 import { wrapEnvironment } from "../../../src/editor/latex/latex-edits";
 import { renameEnvironmentAt } from "../../../src/editor/latex/latex-environments";
 import { editAndFocus } from "../../../src/canvas/source-selection-edits";
+import type { PageEdit } from "../../../src/editor/latex/draft-gate";
+import { draftPage, type PageDraft } from "../../../src/editor/latex/draft-page";
 import {
   katexMacrosFromSources, mergeReferences, parseGraphicsPaths, parseLocalLabels, parseLocalMacros,
   type DefinitionTarget, type SymbolTarget,
@@ -176,6 +185,8 @@ const replyToAnnotation = (id: string, body: string) => {
 /** A jump that arrived before the editor was there, taken once it is. */
 let pendingReveal: number | null = null;
 
+const drafting = draftPage((type, payload) => host().post(type, payload), (edit) => sendChange(edit));
+
 /** A figure as the host loads it: its URL, and a PDF page's width in points where the host knows it. */
 type LoadedImage = { url: string; points?: number };
 const loadImage = (path: string) => host().request<string | LoadedImage | null>("md:load-asset", { path }).catch(() => null);
@@ -238,6 +249,7 @@ function editorExtensions(visual: VisualModule, path: string, spellcheck: boolea
     readFile: (filePath) => invoke<string>("read_project_file", { path: filePath, projectRoot: liveData.projectRoot }),
   };
   return [
+    drafting.extension,
     sharedHistory,
     latex(),
     visual.latexVisual(visualHost),
@@ -288,15 +300,16 @@ let lastUndoDepth = 0;
  * ⌘Z goes to the buffer, which then undoes what the Tauri app's editor would,
  * a word typed in one go at once, whatever the edits' arrival times.
  */
-function sendChange(next: string, base: string): void {
+function sendChange({ source: next, ...edit }: PageEdit): void {
   pageSource = next;
   const depth = editorView ? undoDepth(editorView.state) : 0;
   const join = depth > 0 && depth === lastUndoDepth;
   lastUndoDepth = depth;
-  host().post("md:change", { source: next, base, join });
+  host().post("md:change", { source: next, join, ...edit });
 }
 
 function reportView(update: ViewUpdate): void {
+  drafting.updated(update);
   if (!update.selectionSet && !update.docChanged && !update.viewportChanged) return;
   const head = update.state.selection.main.head;
   if (update.selectionSet || update.docChanged) {
@@ -410,6 +423,7 @@ function Latex() {
       bridge.on("doc:open", (payload) => {
         const open = payload as LatexOpen;
         pageSource = open.source;
+        drafting.open(open.draft ?? null);
         dispatch({ type: "open", open });
         void activateLocale(open.locale).then(() => dispatch({ type: "ready" }));
       }),
@@ -419,10 +433,18 @@ function Latex() {
         pageSource = next;
         dispatch({ type: "source", source: next });
       }),
+      bridge.on("tex:draft", (payload) => drafting.set(payload as PageDraft | null)),
+      bridge.on("tex:draft-card", () => {
+        if (!editorView) return;
+        const { head } = editorView.state.selection.main;
+        const at = editorView.coordsAtPos(head);
+        const { top, bottom } = editorView.scrollDOM.getBoundingClientRect();
+        if (at && at.top > (top + bottom) / 2) editorView.dispatch({ effects: EditorView.scrollIntoView(head, { y: "center" }) });
+      }),
       // A hidden page keeps its document; the owner hides its view.
       bridge.on("doc:active", () => {}),
-      // Every edit is sent as it is made: nothing waits to be flushed.
-      bridge.on("doc:flush", () => bridge.post("doc:flushed")),
+      // Every edit is sent as it is made, but for a draft's composition.
+      bridge.on("doc:flush", () => drafting.flush()),
       bridge.on("doc:locale", (payload) => { void activateLocale((payload as { locale: Locale }).locale); }),
       bridge.on("md:reveal", (payload) => {
         const { line } = payload as { id: string; line: number };
@@ -487,7 +509,7 @@ function Latex() {
   );
 
   const onChange = useCallback((next: string, base: string) => {
-    sendChange(next, base);
+    drafting.changed(next, base);
     dispatch({ type: "source", source: next });
   }, []);
 
@@ -496,6 +518,7 @@ function Latex() {
     editorView = editor;
     lastUndoDepth = 0;
     dispatch({ type: "view", view: editor });
+    drafting.attach(editor);
     const pending = pendingReveal;
     pendingReveal = null;
     if (pending !== null) {
