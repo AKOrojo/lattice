@@ -47,17 +47,19 @@ function run(start: number) {
   let flush: () => boolean = () => true;
   // What the native owner does with `md:change`: the addition goes to its own writing point,
   // which a collaborator's text may have moved since the page's `expected`.
-  const publish = (next: string, expected: string, at = -1) => {
-    const head = expected.slice(0, at);
+  const publish = (next: string, expected: string, draft = { at: -1, replaced: "" }) => {
+    const { at, replaced } = draft;
+    const head = expected.slice(0, at - replaced.length);
     const tail = expected.slice(at);
     const stale = expected !== file.text;
-    if (at < 0 || (!stale && at !== file.at) || next.length < expected.length || !next.startsWith(head) || !next.endsWith(tail)) {
+    const from = file.at - replaced.length;
+    if (at < 0 || (!stale && at !== file.at) || file.text.slice(from, file.at) !== replaced || !next.startsWith(head) || !next.endsWith(tail)) {
       violations.push(JSON.stringify({ head, tail, next }));
       return false;
     }
-    const added = next.slice(at, next.length - tail.length);
-    file.text = file.text.slice(0, file.at) + added + file.text.slice(file.at);
-    file.at += added.length;
+    const added = next.slice(head.length, next.length - tail.length);
+    file.text = file.text.slice(0, from) + added + file.text.slice(file.at);
+    file.at = from + added.length;
     return true;
   };
   const view = () => (

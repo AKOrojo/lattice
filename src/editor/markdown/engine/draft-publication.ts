@@ -24,12 +24,15 @@ export function draftChange(point: DraftPoint, doc: PmNode): Insertion | null {
 const isPureInsertion = (before: string, after: string, at: number) =>
   after.length >= before.length && after.startsWith(before.slice(0, at)) && after.endsWith(before.slice(at));
 
+/** A drafted write: the new Markdown, the point after it, and the letter a long press took back. */
+export type DraftWrite = { next: string; at: number; replaced: string };
+
 /** `accepted` with `text` added at `at`, in the file's line endings. */
-export function addAt(accepted: string, at: number, text: string, removed = ""): { next: string; at: number } | null {
+export function addAt(accepted: string, at: number, text: string, removed = ""): DraftWrite | null {
   const from = at - removed.length;
   if (accepted.slice(from, at) !== removed) return null;
   const added = accepted.includes("\r\n") ? text.replace(/\n/g, "\r\n") : text;
-  return { next: accepted.slice(0, from) + added + accepted.slice(at), at: from + added.length };
+  return { next: accepted.slice(0, from) + added + accepted.slice(at), at: from + added.length, replaced: removed };
 }
 
 /** A change's text as Markdown: outside code, a new textblock is a new paragraph. */
@@ -55,7 +58,7 @@ export function draftMarkdown(accepted: string, baseline: MarkdownBaseline, doc:
   if (!change.removed && (change.breaks || code || table)) {
     try {
       const { text } = serializeMarkdown(doc, baseline);
-      if (text !== accepted && isPureInsertion(accepted, text, at)) return { next: text, at: at + text.length - accepted.length };
+      if (text !== accepted && isPureInsertion(accepted, text, at)) return { next: text, at: at + text.length - accepted.length, replaced: "" };
     } catch {
       // The typed characters below are written whatever the serializer refuses.
     }

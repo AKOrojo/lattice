@@ -34,7 +34,7 @@ impl DraftState {
 impl StructuredDocument {
     /// Lock the page at `at`, or unlock it with `None`. `focus` when the
     /// writer is in the page.
-    pub fn set_draft(
+    pub fn set_page_draft(
         &mut self,
         at: Option<usize>,
         source: String,

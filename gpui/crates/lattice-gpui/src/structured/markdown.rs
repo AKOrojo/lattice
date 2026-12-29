@@ -68,8 +68,6 @@ pub enum MarkdownEvent {
     Edit {
         base: String,
         source: String,
-        /// Where in `base` a drafted page added its text, in UTF-16 units.
-        at: Option<usize>,
         join: Option<bool>,
         /// Where a drafting page says it wrote.
         draft: Option<PageWrite>,

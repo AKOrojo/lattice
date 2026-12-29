@@ -257,7 +257,6 @@ impl EditorPanel {
         }
         // The press moved the keyboard off the text.
         self.focus_writing(window, cx);
-        self.focus_draft_surface(window, cx);
     }
 }
 
