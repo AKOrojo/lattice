@@ -409,6 +409,33 @@ describe("where a draft starts, and what it writes there", () => {
     expect(written).toBe("intro\n\nnew\n");
   });
 
+  it("starts on the line a Shift+Enter opened", async () => {
+    const written = await drafted("intro\n", (editor) => {
+      editor.commands.setTextSelection(endOfFirst(editor));
+      editor.commands.setHardBreak();
+      return editor.state.selection.from;
+    }, (page) => page.step(type("new")));
+    expect(written).toBe("intro\\\nnew\n");
+  });
+
+  it("starts after a citation just inserted", async () => {
+    const written = await drafted("see\n", (editor) => {
+      editor.commands.setTextSelection(endOfFirst(editor));
+      editor.commands.insertContent({ type: "latticeCitation", attrs: { label: "@key", href: "paper.md" } });
+      return editor.state.selection.from;
+    }, (page) => page.step(type("new")));
+    expect(written).toBe("see[@key](paper.md)new\n");
+  });
+
+  it("starts a new quote line from a line of spaces", async () => {
+    const written = await drafted("> one\n", (editor) => {
+      newLine("one")(editor);
+      editor.commands.insertContent(" ");
+      return editor.state.selection.from;
+    }, (page) => page.step(type("new")));
+    expect(written).toBe("> one\n>\n> new\n");
+  });
+
   it.each(["## ", "- ", "---"])("keeps writing at %s once it is published, with text below", async (mark) => {
     const page = run(null, "intro\n\nafter\n");
     await page.settle();
@@ -434,4 +461,68 @@ describe("where a draft starts, and what it writes there", () => {
     }, (page) => page.step(type("|")));
     expect(written).toBe(`${table.replace("| c ", "| c\\| ")}\n`);
   });
+});
+
+/** Markup a caret can stand against: breaks, links, emphasis, code, quotes, lists, a table, a citation and an image. */
+const EVERYWHERE = "# Title with **bold**\n\nFirst line\\\nsecond, a [link](u) and `code` here.\n\n[link](u) opens this line  \n**bold** after two spaces, *it* [@doe](p.md) ![alt](a.png) end.\n\n> quoted *words*\n> next **bold** line\n\n- item **one**\n- two [x](y) `z` end\n  - child\n\n1. first\\\n   more\n\n| a | b |\n|---|---|\n| c **d** | [e](f) |\n\n```\ncode\n```\n";
+
+/** Each character, atom and block edge of a page with its marks, and how many of them precede `caret`. */
+function shown(doc: Editor["state"]["doc"], caret = -1) {
+  const tokens: string[] = [];
+  let index = -1;
+  const visit = (node: Editor["state"]["doc"], pos: number) => {
+    const marks = node.marks.map((mark) => mark.type.name).filter((name) => name !== "latticeSource").sort().join();
+    if (node.isText) {
+      for (let at = 0; at < node.text!.length; at += 1) {
+        if (pos + at === caret) index = tokens.length;
+        tokens.push(`${node.text![at]}|${marks}`);
+      }
+      return;
+    }
+    if (pos === caret) index = tokens.length;
+    if (node.isLeaf) { tokens.push(`@${node.type.name}|${marks}`); return; }
+    tokens.push(`<${node.type.name}`);
+    node.forEach((child, offset) => visit(child, pos + 1 + offset));
+    if (pos + node.nodeSize - 1 === caret) index = tokens.length;
+    tokens.push(">");
+  };
+  doc.forEach((child, offset) => visit(child, offset));
+  return { tokens, index };
+}
+
+describe("starting a draft at any caret position", () => {
+  it("writes the word at the caret and leaves the rest as it was, at every position", async () => {
+    const first = run(null, EVERYWHERE);
+    await first.settle();
+    const positions: number[] = [];
+    first.editor.state.doc.descendants((node, pos) => {
+      if (!node.inlineContent) return true;
+      for (let at = pos + 1; at <= pos + 1 + node.content.size; at += 1) positions.push(at);
+      return false;
+    });
+    const failures: string[] = [];
+    for (const position of positions) {
+      cleanup();
+      const page = run(null, EVERYWHERE);
+      await page.settle();
+      const before = shown(page.editor.state.doc, position);
+      const $pos = page.editor.state.doc.resolve(position);
+      const formats = ($pos.nodeBefore?.marks ?? []).map((mark) => mark.type.name);
+      act(() => { page.editor.commands.setTextSelection(position); });
+      await page.lock();
+      act(() => page.step({ kind: "type", text: "zq" }));
+      await page.settle();
+      await page.settle();
+      const opened = openMarkdown(page.file.text, page.editor.schema, {});
+      const after = "unavailable" in opened ? [] : shown(opened.doc).tokens;
+      const word = after.slice(before.index, before.index + 2);
+      const rest = [...after.slice(0, before.index), ...after.slice(before.index + 2)];
+      const holds = page.violations.length === 0
+        && word.map((token) => token.split("|")[0]).join("") === "zq"
+        && word.every((token) => token.split("|")[1]!.split(",").every((mark) => !mark || formats.includes(mark)))
+        && rest.join(" ") === before.tokens.join(" ");
+      if (!holds) failures.push(`${position} after ${JSON.stringify($pos.parent.textBetween(0, $pos.parentOffset, " ", "@"))}: ${JSON.stringify(page.file.text === EVERYWHERE ? "unchanged" : page.file.text.split("\n").find((line) => line.includes("zq")) ?? page.file.text)}`);
+    }
+    expect(failures.join("\n")).toBe("");
+  }, 240_000);
 });
