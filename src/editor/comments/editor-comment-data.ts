@@ -1,6 +1,9 @@
 import type { PeerColor } from "../../components/ui/collab-colors";
 import { sharedSetting } from "../../settings/shared-setting";
 
+/** How much text on either side of a passage a note keeps, and how much of it makes a place distinctive. */
+export const COMMENT_CONTEXT = 32;
+
 const AUTHOR_ID_KEY = "lattice.editor-comment-author-id.v1";
 
 export type EditorCommentReply = {
@@ -199,8 +202,8 @@ export function createEditorComment(options: Authored & {
     from,
     to,
     quote,
-    prefix: options.source.slice(Math.max(0, from - 32), from),
-    suffix: options.source.slice(to, to + 32),
+    prefix: options.source.slice(Math.max(0, from - COMMENT_CONTEXT), from),
+    suffix: options.source.slice(to, to + COMMENT_CONTEXT),
     body: options.body.trim(),
     ...options.intent ? { intent: options.intent } : {},
     ...options.pdf ? { pdf: options.pdf } : {},
@@ -225,37 +228,4 @@ export function createEditorCommentReply(options: Authored): EditorCommentReply 
     body,
     createdAt: new Date().toISOString(),
   };
-}
-
-export function resolveCommentAnchor(
-  source: string,
-  comment: Pick<EditorComment, "from" | "to" | "quote" | "prefix" | "suffix">,
-): { from: number; to: number } | null {
-  if (
-    comment.from >= 0
-    && comment.to <= source.length
-    && comment.to > comment.from
-    && source.slice(comment.from, comment.to) === comment.quote
-  ) {
-    return { from: comment.from, to: comment.to };
-  }
-  if (!comment.quote) return null;
-
-  const needle = `${comment.prefix}${comment.quote}${comment.suffix}`;
-  if (comment.prefix || comment.suffix) {
-    const contextual = source.indexOf(needle);
-    if (contextual >= 0) {
-      if (source.indexOf(needle, contextual + 1) >= 0) return null;
-      const from = contextual + comment.prefix.length;
-      return { from, to: from + comment.quote.length };
-    }
-  }
-
-  const direct = source.indexOf(comment.quote);
-  if (direct < 0) return null;
-  // Without matching context, a repeated quote cannot be anchored safely.
-  // Guessing the first occurrence could attach a newly submitted comment to
-  // unrelated text after the document changed while its composer was open.
-  if (source.indexOf(comment.quote, direct + 1) >= 0) return null;
-  return { from: direct, to: direct + comment.quote.length };
 }
