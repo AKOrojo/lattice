@@ -18,8 +18,8 @@
  * - While the pointer is down the reveal is frozen, so constructs neither
  *   open nor close under a press or a drag; the release settles it.
  */
-import { EditorSelection, EditorState, Prec, StateEffect, StateField, type ChangeSet, type Extension, type RangeSet, type RangeValue } from "@codemirror/state";
-import { EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField, type ChangeSet, type Extension, type RangeSet, type RangeValue } from "@codemirror/state";
+import { EditorView, gutterLineClass, ViewPlugin, type DecorationSet, type GutterMarker, type ViewUpdate } from "@codemirror/view";
 import { compiledLabels, type CompiledBuild, type CompiledLabel } from "../compiled-labels";
 import { compiledCompoundNumbers } from "../compound-project";
 import type { CompoundNumbers } from "../compound-keys";
@@ -27,6 +27,7 @@ import { latexVisualDataChanged, type LatexVisualHost } from "../latex-visual-sw
 import { isPointerRelease, pointerSelection } from "../../pointer-selection";
 import { overlaysTouch, sourceOverlays } from "../../source-overlays";
 import { buildReplacements, buildStyles, revealedConstructs, selectionPoints } from "./visual-decorations";
+import { watchWideMeasure } from "../../wide-measure";
 import { visualDeletion } from "./visual-deletion";
 import { widgetCover } from "./visual-format-scope";
 import { visualChipNavigation } from "./visual-hover";
@@ -57,6 +58,7 @@ type VisualState = {
   revealed: string;
   replacements: DecorationSet;
   styles: DecorationSet;
+  gutter: RangeSet<GutterMarker>;
 };
 
 /** The start of the paragraph holding `position`: past the nearest blank line above, looking back a bounded way. */
@@ -133,6 +135,30 @@ function sameSets(a: readonly RangeSet<RangeValue>[], b: readonly RangeSet<Range
   return a.length === b.length && a.every((set, index) => set === b[index]);
 }
 
+/*
+ * The line height changes with the line width, and CodeMirror would keep the old one: a short document's content is
+ * held at the editor's height (editor-workspace.css), so nothing it watches changes. A change of theme does make it
+ * measure again; these two empty ones are swapped for that alone.
+ */
+const lineWidthTheme = new Compartment();
+const WIDE_THEME = EditorView.theme({});
+const NARROW_THEME = EditorView.theme({});
+const wideLineHeight = [
+  lineWidthTheme.of(NARROW_THEME),
+  ViewPlugin.define((view) => {
+    const stop = watchWideMeasure(view.contentDOM, view.dom, (wide) => {
+      view.dispatch({ effects: lineWidthTheme.reconfigure(wide ? WIDE_THEME : NARROW_THEME) });
+    });
+    return {
+      destroy() {
+        stop();
+        // Left on, the next switch to Visual would start on the narrow theme with a wide mark, and narrowing would not measure.
+        view.dom.removeAttribute("data-wide-measure");
+      },
+    };
+  }),
+];
+
 export function latexVisual(host: LatexVisualHost): Extension {
   /** The last build's label and compound numbers, read once per build (compiled-labels.ts and compound-project.ts cache the reads). */
   const aux: { build: CompiledBuild | undefined; labels: Map<string, CompiledLabel> | null; compounds: CompoundNumbers | null } = {
@@ -157,11 +183,11 @@ export function latexVisual(host: LatexVisualHost): Extension {
   };
 
   const scan = (state: EditorState, window: Span | null, context: VisualState["context"]) => {
-    if (!window) return { context, constructs: [] as Construct[], styles: buildStyles(state, [], [], { from: 0, to: 0 }) };
+    if (!window) return { context, constructs: [] as Construct[], ...buildStyles(state, [], [], { from: 0, to: 0 }) };
     const scanContextNow = context && context.start <= window.from ? context : scanContext(state, window.from);
     const to = pastOpenBlock(state, Math.min(window.to, state.doc.length));
     const { constructs } = scanConstructs(state.sliceDoc(scanContextNow.start, to), scanContextNow.start, scanContextNow.frames);
-    return { context: scanContextNow, constructs, styles: buildStyles(state, constructs, scanContextNow.frames, { from: scanContextNow.start, to }) };
+    return { context: scanContextNow, constructs, ...buildStyles(state, constructs, scanContextNow.frames, { from: scanContextNow.start, to }) };
   };
 
   const field = StateField.define<VisualState>({
@@ -201,13 +227,14 @@ export function latexVisual(host: LatexVisualHost): Extension {
       const overlays = state.facet(sourceOverlays).map((ranges) => ranges(state));
       const overlaysChanged = !sameSets(overlays, value.overlays);
       if (!rescan && !redraw && !overlaysChanged && !transaction.selection && frozen === value.frozen) return value;
-      const scanned = rescan ? scan(state, window, context) : { context, constructs: value.constructs, styles: value.styles };
+      const scanned = rescan ? scan(state, window, context) : { context, constructs: value.constructs, styles: value.styles, gutter: value.gutter };
       return draw(state, { window, frozen, overlays, ...scanned }, rescan || redraw, value);
     },
     provide: (self) => [
       // Styles first: their marks wrap the widgets (a symbol inside bold text is bold).
       EditorView.decorations.from(self, (value) => value.styles),
       EditorView.decorations.from(self, (value) => value.replacements),
+      gutterLineClass.from(self, (value) => value.gutter),
       EditorView.atomicRanges.of((view) => view.state.field(self).replacements),
     ],
   });
@@ -310,6 +337,7 @@ export function latexVisual(host: LatexVisualHost): Extension {
     environmentIndex,
     field,
     windowPlugin,
+    wideLineHeight,
     pointerSelection,
     EditorView.editorAttributes.of({ class: "cm-latex-visual" }),
     // Ahead of the press handler below: a ⌘-click on a chip jumps and never freezes the reveal.
