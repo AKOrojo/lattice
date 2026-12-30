@@ -10,10 +10,12 @@ mod clicked_word;
 /// compound completion reads them too.
 pub(crate) use lattice_editor::latex::compounds;
 mod comment_margin;
+mod copied;
 mod copy_text;
 mod dark;
 mod engine;
 mod find;
+mod latex;
 mod layout;
 mod loading;
 mod named_links;
@@ -35,6 +37,7 @@ mod view;
 mod window;
 
 pub(crate) use clicked_word::word_at as clicked_word_at;
+pub(crate) use copied::escaped;
 pub(crate) use dark::{
     DARK_PAGE_ACCEPTED, DARK_PAGE_ANNOTATION, DARK_PAGE_ASKED, DARK_PAGE_PIN_TEXT,
     DARK_PAGE_PROPOSED, enabled as dark_pages, filter as dark_filter,
@@ -46,8 +49,10 @@ pub(crate) use named_links::citation_keys;
 pub use outline_menu::OutlineState;
 pub use panel::{PdfEvent, PdfPanel, PdfPanelKind, pdf_tab_label};
 pub use text::LinkTarget;
+pub(crate) use view::PdfCopy;
 pub use view::{
-    CACHE_LIMIT_BYTES, CitationContent, CitationLookup, CitedWork, CompoundSource, FollowEvent,
-    HostLoad, NoteDestination, OfferedSelection, OpensWork, OverleafNotes, PdfNotes, PdfView,
-    PdfViewEvent, ReviewSource, ToolbarAction, ViewPlace, note_destination, set_cache_limit,
+    CACHE_LIMIT_BYTES, CitationContent, CitationLookup, CitedWork, CompoundSource,
+    CopyWithoutLatex, FollowEvent, HostLoad, NoteDestination, OfferedSelection, OpensWork,
+    OverleafNotes, PdfNotes, PdfView, PdfViewEvent, ReviewSource, ToolbarAction, ViewPlace,
+    note_destination, set_cache_limit,
 };

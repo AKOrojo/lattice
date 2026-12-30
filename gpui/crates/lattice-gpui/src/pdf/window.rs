@@ -15,10 +15,12 @@ use std::path::{Path, PathBuf};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, WeakEntity, Window, WindowBounds,
-    WindowOptions, div, px, size,
+    WindowOptions, deferred, div, px, size,
 };
 use lattice_i18n::n;
 use lattice_ui::{ActiveLattice as _, Icon};
+
+use crate::notices::{NoticeStack, TOAST_PRIORITY};
 
 use super::{
     panel::PdfPanel,
@@ -33,6 +35,8 @@ pub struct PdfWindow {
     view: Entity<PdfView>,
     _subscription: gpui::Subscription,
     _placed: gpui::Subscription,
+    /// A copy made here says so here.
+    notices: Entity<NoticeStack>,
 }
 
 impl PdfWindow {
@@ -118,7 +122,10 @@ impl PdfWindow {
                     }
                 });
                 let placed = project.clone();
+                let notices = crate::notices::new_stack(cx);
+                view.update(cx, |view, _| view.show_copies_in(notices.clone()));
                 PdfWindow {
+                    notices,
                     view,
                     _subscription: subscription,
                     _placed: crate::window_place::keep_placed(window, cx, move |frame| {
@@ -254,5 +261,6 @@ impl Render for PdfWindow {
             .bg(palette.editor)
             .text_color(palette.text)
             .child(self.view.clone())
+            .child(deferred(self.notices.clone()).with_priority(TOAST_PRIORITY))
     }
 }
