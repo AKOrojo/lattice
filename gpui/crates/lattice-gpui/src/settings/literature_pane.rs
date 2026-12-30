@@ -524,7 +524,16 @@ impl LiteraturePane {
                 },
                 t!("API key"),
             )
-            .description(described, cx)
+            .description(
+                match provider {
+                    "firecrawl" if source.is_some() => format!(
+                        "{described} · {}",
+                        t!("Only for webpages Lattice cannot read itself")
+                    ),
+                    _ => described.to_string(),
+                },
+                cx,
+            )
             .control(controls::in_column(get_key));
             let mut rows = vec![controls::joined(marks.row(key_row, width, cx), form)];
             rows.extend(self.message(provider, cx));

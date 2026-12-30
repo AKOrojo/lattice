@@ -9702,6 +9702,14 @@ msgstr "没能自动重启，请退出后重新打开"
 msgid "Lattice couldn’t write {file}"
 msgstr "Lattice 无法写入 {file}"
 
+#: src/platform/host-errors-papers.ts
+msgid "Lattice does not open a local network address on its own."
+msgstr "Lattice 不会自动打开本地网络地址。"
+
+#: src/platform/host-errors-papers.ts
+msgid "Lattice found no article text on this page."
+msgstr "Lattice 在这个网页上没有找到正文。"
+
 #: src/settings/theme-file-actions.tsx
 msgid "Lattice goes back to its own colors. Installing the file again brings the theme back."
 msgstr "Lattice 会恢复自己的配色。再次安装该文件即可找回这个主题。"
@@ -12048,6 +12056,10 @@ msgstr "只有二进制文件有改动"
 #: src/build/compile-explain.ts
 msgid "Only definitions and \\usepackage belong in the preamble. Move this text after {BEGIN_DOCUMENT}, or check for a stray character above it."
 msgstr "导言区只能放定义和 \\usepackage。把这段文字移到 {BEGIN_DOCUMENT} 之后，或检查上面是否有多余的字符。"
+
+#: src/settings/literature-settings.tsx
+msgid "Only for webpages Lattice cannot read itself"
+msgstr "仅用于 Lattice 自己读不出的网页"
 
 #: src/settings/settings-search-index.ts
 #: src/settings/theme-settings.tsx
@@ -17427,6 +17439,10 @@ msgstr "/responses 之前的部分，通常以 /v1 结尾。"
 msgid "The address before /v1/messages."
 msgstr "/v1/messages 之前的部分。"
 
+#: src/platform/host-errors-papers.ts
+msgid "The address is not a webpage."
+msgstr "这个地址不是网页。"
+
 #: src/agent/agent-reference-removal.ts
 msgid "The agent asked to delete this entry. Nothing in the paper cites it now, and an entry nobody cites is harmless: BibTeX lists only cited entries."
 msgstr "AI 助手请求删除这条文献。论文里已没有地方引用它，而没被引用的文献并无影响：BibTeX 只列出被引用的条目。"
@@ -18737,8 +18753,20 @@ msgid "The visual is too large to save."
 msgstr "可视化内容太大，无法保存"
 
 #: src/platform/host-errors-papers.ts
-msgid "The webpage HTML exceeds the 4 MB citation extraction limit."
-msgstr "网页 HTML 超过了提取引用信息的 4 MB 上限"
+msgid "The webpage has no readable text."
+msgstr "这个网页没有可读的正文。"
+
+#: src/platform/host-errors-papers.ts
+msgid "The webpage HTML exceeds the 16 MB limit."
+msgstr "网页 HTML 超过了 16 MB 上限。"
+
+#: src/platform/host-errors-papers.ts
+msgid "The webpage redirects nowhere."
+msgstr "网页跳转没有给出目标地址。"
+
+#: src/platform/host-errors-papers.ts
+msgid "The webpage redirects too many times."
+msgstr "网页跳转次数过多。"
 
 #: src/editor/spreadsheet/spreadsheet-univer.ts
 msgid "The worksheet and all of its contents will be removed and cannot be recovered."
@@ -19361,6 +19389,10 @@ msgstr "请更新 Lattice 后使用校对"
 #: src/app/annotation-rounds.ts
 msgid "This version of the agent runtime cannot revise annotations yet. Update Lattice to use revisions."
 msgstr "当前版本的 AI 助手运行时还不能根据批注修改。请更新 Lattice 后使用。"
+
+#: src/platform/host-errors-papers.ts
+msgid "This webpage has no stored text."
+msgstr "这个网页还没有保存正文。"
 
 #: src/platform/host-errors-workspace.ts
 msgid "This workspace is already open in the Lattice app."

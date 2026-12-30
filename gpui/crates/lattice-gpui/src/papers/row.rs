@@ -530,6 +530,7 @@ impl PapersPanel {
         }
         let view = cx.entity().downgrade();
         let menu_paper = paper.clone();
+        let root = self.root.clone();
         row.context_menu(move |menu, _, _| {
             let mut menu = menu;
             if readable {
@@ -551,6 +552,12 @@ impl PapersPanel {
                         .icon(Icon::EXTERNAL_LINK.kit())
                         .on_click(move |_, _, cx| model::open_link(&link, cx)),
                 );
+            }
+            if super::web_refresh::refetchable(root.as_deref(), &menu_paper) {
+                menu = menu.item(super::web_refresh::menu_item(
+                    view.clone(),
+                    menu_paper.clone(),
+                ));
             }
             if readable {
                 let (view, paper) = (view.clone(), menu_paper.clone());

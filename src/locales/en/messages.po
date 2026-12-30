@@ -9702,6 +9702,14 @@ msgstr "Lattice couldn’t restart automatically. Quit and reopen it manually."
 msgid "Lattice couldn’t write {file}"
 msgstr "Lattice couldn’t write {file}"
 
+#: src/platform/host-errors-papers.ts
+msgid "Lattice does not open a local network address on its own."
+msgstr "Lattice does not open a local network address on its own."
+
+#: src/platform/host-errors-papers.ts
+msgid "Lattice found no article text on this page."
+msgstr "Lattice found no article text on this page."
+
 #: src/settings/theme-file-actions.tsx
 msgid "Lattice goes back to its own colors. Installing the file again brings the theme back."
 msgstr "Lattice goes back to its own colors. Installing the file again brings the theme back."
@@ -12048,6 +12056,10 @@ msgstr "Only binary files would change"
 #: src/build/compile-explain.ts
 msgid "Only definitions and \\usepackage belong in the preamble. Move this text after {BEGIN_DOCUMENT}, or check for a stray character above it."
 msgstr "Only definitions and \\usepackage belong in the preamble. Move this text after {BEGIN_DOCUMENT}, or check for a stray character above it."
+
+#: src/settings/literature-settings.tsx
+msgid "Only for webpages Lattice cannot read itself"
+msgstr "Only for webpages Lattice cannot read itself"
 
 #: src/settings/settings-search-index.ts
 #: src/settings/theme-settings.tsx
@@ -17427,6 +17439,10 @@ msgstr "The address before /responses, often ending in /v1."
 msgid "The address before /v1/messages."
 msgstr "The address before /v1/messages."
 
+#: src/platform/host-errors-papers.ts
+msgid "The address is not a webpage."
+msgstr "The address is not a webpage."
+
 #: src/agent/agent-reference-removal.ts
 msgid "The agent asked to delete this entry. Nothing in the paper cites it now, and an entry nobody cites is harmless: BibTeX lists only cited entries."
 msgstr "The agent asked to delete this entry. Nothing in the paper cites it now, and an entry nobody cites is harmless: BibTeX lists only cited entries."
@@ -18737,8 +18753,20 @@ msgid "The visual is too large to save."
 msgstr "The visual is too large to save."
 
 #: src/platform/host-errors-papers.ts
-msgid "The webpage HTML exceeds the 4 MB citation extraction limit."
-msgstr "The webpage HTML exceeds the 4 MB citation extraction limit."
+msgid "The webpage has no readable text."
+msgstr "The webpage has no readable text."
+
+#: src/platform/host-errors-papers.ts
+msgid "The webpage HTML exceeds the 16 MB limit."
+msgstr "The webpage HTML exceeds the 16 MB limit."
+
+#: src/platform/host-errors-papers.ts
+msgid "The webpage redirects nowhere."
+msgstr "The webpage redirects nowhere."
+
+#: src/platform/host-errors-papers.ts
+msgid "The webpage redirects too many times."
+msgstr "The webpage redirects too many times."
 
 #: src/editor/spreadsheet/spreadsheet-univer.ts
 msgid "The worksheet and all of its contents will be removed and cannot be recovered."
@@ -19361,6 +19389,10 @@ msgstr "This version of the agent runtime cannot proofread yet. Update Lattice t
 #: src/app/annotation-rounds.ts
 msgid "This version of the agent runtime cannot revise annotations yet. Update Lattice to use revisions."
 msgstr "This version of the agent runtime cannot revise annotations yet. Update Lattice to use revisions."
+
+#: src/platform/host-errors-papers.ts
+msgid "This webpage has no stored text."
+msgstr "This webpage has no stored text."
 
 #: src/platform/host-errors-workspace.ts
 msgid "This workspace is already open in the Lattice app."
