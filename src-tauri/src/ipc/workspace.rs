@@ -3,7 +3,7 @@
 use super::{current_root, pinned_root, run_blocking, run_quietly};
 use crate::app_state::AppState;
 use crate::models::{ProjectDeadline, ProjectManifest, ProjectSnapshot, SubmissionItem};
-use crate::{fs_watch, latex, project, wide_event};
+use crate::{app_identity, fs_watch, latex, project, wide_event};
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use tauri::{AppHandle, Manager, State, Window};
@@ -102,8 +102,18 @@ pub async fn open_tutorial_project(
 #[tauri::command]
 pub async fn initial_project(
     state: State<'_, AppState>, open_requests: State<'_, crate::open_request::OpenRequests>,
-    window: Window,
+    window: Window, recent_projects: Option<Vec<PathBuf>>,
 ) -> Result<Option<ProjectSnapshot>, String> {
+    if let Some(recent) = recent_projects {
+        let remembered = run_blocking("Recent project handover", move || {
+            project::remember_projects_from_before_update(app_identity::identifier(), &recent)
+        });
+        // A failed handover is not tried again, since a later list is not the
+        // one from before: those projects are asked about once.
+        if let Err(error) = remembered.await {
+            log::warn!("{error}");
+        }
+    }
     // Both the window the app launches with (bound from LATTICE_PROJECT or a
     // double-clicked file) and a window opened for a specific project (bound
     // before it loads) find their project here, so the frontend startup path is
@@ -259,11 +269,13 @@ pub async fn update_project_manifest(
     state: State<'_, AppState>, window: Window, engine: Option<String>, keep_engine: Option<bool>,
     trusted: Option<bool>, stop_on_first_error: Option<bool>, word_budget: Option<u32>,
     page_budget: Option<u32>, clear_word_budget: Option<bool>, clear_page_budget: Option<bool>,
+    shown_project: Option<String>,
 ) -> Result<ProjectManifest, String> {
     let settings = project::ManifestSettings {
         engine,
         keep_engine,
         trusted,
+        shown_project,
         stop_on_first_error,
         word_budget: if clear_word_budget.unwrap_or(false) {
             Some(None)
@@ -279,6 +291,19 @@ pub async fn update_project_manifest(
     let root = current_root(&state, &window)?;
     run_blocking("Project settings update", move || {
         project::update_manifest_settings(&root, settings)
+    })
+    .await
+}
+
+/// The writer's answer to the question an opening project asked.
+#[tauri::command]
+pub async fn answer_shell_escape(
+    state: State<'_, AppState>, window: Window, project_root: String, project_id: String,
+    allow: bool,
+) -> Result<ProjectManifest, String> {
+    let root = pinned_root(&state, &window, &project_root, "shell escape could be allowed")?;
+    run_blocking("Project settings update", move || {
+        project::answer_shell_escape(&root, &project_id, allow)
     })
     .await
 }

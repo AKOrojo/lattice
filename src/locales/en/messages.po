@@ -901,6 +901,10 @@ msgstr "{name} {edition} Rebuttal"
 msgid "{name} {version} is blocked: {reason}"
 msgstr "{name} {version} is blocked: {reason}"
 
+#: src/app/shell-escape-question.ts
+msgid "{name} asks to allow shell escape"
+msgstr "{name} asks to allow shell escape"
+
 #: src/papers/linked-library.ts
 msgid "{name} can't be read. {reason}"
 msgstr "{name} can't be read. {reason}"
@@ -2374,6 +2378,10 @@ msgstr "Allow and update"
 msgid "Allow external commands"
 msgstr "Allow external commands"
 
+#: src/app/shell-escape-question.ts
+msgid "Allow on this computer"
+msgstr "Allow on this computer"
+
 #: src/settings/settings-dialog.tsx
 #: src/settings/settings-search-index.ts
 msgid "Allow shell escape"
@@ -3392,6 +3400,7 @@ msgstr "Build, then fix an error"
 msgid "Building…"
 msgstr "Building…"
 
+#: src/app/shell-escape-question.ts
 #: src/settings/settings-dialog.tsx
 #: src/settings/settings-search-index.ts
 msgid "Builds"
@@ -5200,6 +5209,10 @@ msgstr "Could not collect runtime logs."
 msgid "Could not copy the source link"
 msgstr "Could not copy the source link"
 
+#: src/platform/host-errors-project.ts
+msgid "Could not create {file}: {error}"
+msgstr "Could not create {file}: {error}"
+
 #: src/platform/host-errors-setup.ts
 msgid "Could not create the endpoint settings folder: {error}"
 msgstr "Could not create the endpoint settings folder: {error}"
@@ -5301,6 +5314,10 @@ msgstr "Could not locate {path} on Overleaf to sync its move. No files were dele
 msgid "Could not locate your macOS Application Support folder."
 msgstr "Could not locate your macOS Application Support folder."
 
+#: src/platform/host-errors-project.ts
+msgid "Could not lock {file}: {error}"
+msgstr "Could not lock {file}: {error}"
+
 #: src/app/open-linked-file.ts
 msgid "Could not open {name}. {message}"
 msgstr "Could not open {name}. {message}"
@@ -5393,6 +5410,10 @@ msgstr "Could not reach Overleaf: {error}"
 #: src/build/tex-setup.ts
 msgid "Could not reach the TeX Live package repository. Check the network connection, then try again."
 msgstr "Could not reach the TeX Live package repository. Check the network connection, then try again."
+
+#: src/platform/host-errors-project.ts
+msgid "Could not read {file}: {error}. Fix or delete that file."
+msgstr "Could not read {file}: {error}. Fix or delete that file."
 
 #: src/editor/markdown/engine/views/html-sandbox-frame.tsx
 msgid "Could not read {path}"
@@ -5519,6 +5540,10 @@ msgstr "Could not save the project"
 #: src/papers/bibliography-audit.tsx
 msgid "Could not save the report on this device. Keep this window open to retain the results."
 msgstr "Could not save the report on this device. Keep this window open to retain the results."
+
+#: src/app/shell-escape-question.ts
+msgid "Could not save the setting"
+msgstr "Could not save the setting"
 
 #: src/platform/host-errors-themes.ts
 msgid "Could not save the theme list: {error}"
@@ -9179,6 +9204,10 @@ msgstr "Italic text"
 msgid "Item"
 msgstr "Item"
 
+#: src/app/shell-escape-question.ts
+msgid "Its builds could then run any program on this computer. Allow it only if you trust where the project came from."
+msgstr "Its builds could then run any program on this computer. Allow it only if you trust where the project came from."
+
 #: src/plugins/plugin-settings.tsx
 msgid "Its commands leave the palette, and its data and saved secrets are deleted."
 msgstr "Its commands leave the palette, and its data and saved secrets are deleted."
@@ -9303,6 +9332,10 @@ msgstr "Keep mine"
 #: src/papers/bib-entry-dialog.tsx
 msgid "Keep my fields"
 msgstr "Keep my fields"
+
+#: src/app/shell-escape-question.ts
+msgid "Keep off"
+msgstr "Keep off"
 
 #: src/trellis/trellis-document-tabs.tsx
 msgid "Keep open"
@@ -9636,6 +9669,10 @@ msgstr "Lattice builds your PDF with the LaTeX on this Mac, and BasicTeX is abou
 #: src/onboarding/get-started-steps.ts
 msgid "Lattice builds your PDF with the TeX Live on this computer. Install it from your distribution’s packages, then choose Recheck."
 msgstr "Lattice builds your PDF with the TeX Live on this computer. Install it from your distribution’s packages, then choose Recheck."
+
+#: src/platform/host-errors-project.ts
+msgid "Lattice can't find its Application Support folder."
+msgstr "Lattice can't find its Application Support folder."
 
 #: src/platform/host-errors-overleaf.ts
 msgid "Lattice can't save files in that folder. Choose another one."
@@ -11976,8 +12013,8 @@ msgid "Off while Reduce transparency is on in System Settings"
 msgstr "Off while Reduce transparency is on in System Settings"
 
 #: src/settings/settings-dialog.tsx
-msgid "Off, LaTeX runs only the programs your TeX installation lists as safe, such as the one that converts EPS figures. On, it can run any command."
-msgstr "Off, LaTeX runs only the programs your TeX installation lists as safe, such as the one that converts EPS figures. On, it can run any command."
+msgid "Off, LaTeX runs only the programs your TeX installation lists as safe, such as the one that converts EPS figures. On, it can run any command. This applies only on this computer; a copy of the project starts with it off."
+msgstr "Off, LaTeX runs only the programs your TeX installation lists as safe, such as the one that converts EPS figures. On, it can run any command. This applies only on this computer; a copy of the project starts with it off."
 
 #: src/settings/mcp-host-section.tsx
 msgid "Off. Connecting an agent turns it on; until then Lattice listens for no one."
@@ -19092,6 +19129,10 @@ msgstr "This file is not UTF-8 text, so Lattice cannot open it. Convert it to UT
 #: src/app/use-project-tree.ts
 msgid "This file type can’t be opened in an editor"
 msgstr "This file type can’t be opened in an editor"
+
+#: src/platform/host-errors-project.ts
+msgid "This folder now holds a different project. Open it again to choose."
+msgstr "This folder now holds a different project. Open it again to choose."
 
 #: src/canvas/project-asset-preview.tsx
 msgid "This format cannot be rendered in the preview"

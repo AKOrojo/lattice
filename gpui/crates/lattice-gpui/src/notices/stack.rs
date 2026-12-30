@@ -29,8 +29,8 @@ use std::{
 use gpui::{
     AnyElement, App, Context, DispatchPhase, Entity, InteractiveElement as _, IntoElement,
     KeyBinding, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    Render, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, actions, canvas, div,
-    point, prelude::FluentBuilder as _, px, scaled,
+    Render, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, WindowId, actions,
+    canvas, div, point, prelude::FluentBuilder as _, px, scaled,
 };
 use lattice_settings::ToastPosition;
 use lattice_ui::{
@@ -305,13 +305,17 @@ impl Leaving {
     }
 }
 
+fn any_shows_in(cards: &[Shown], window: WindowId) -> bool {
+    cards.iter().any(|card| card.notice.shows_in(window))
+}
+
 impl NoticeStack {
     /// F6: take keyboard focus into the stack, keeping what held it to give
     /// back. False when no card shows, the window doesn't draw the stack, or
     /// the stack holds focus already.
     fn reach(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let window_id = window.window_handle().window_id();
-        if self.shown.is_empty()
+        if !any_shows_in(&self.shown, window_id)
             || !self.windows.contains_key(&window_id)
             || self.focus.contains_focused(window, cx)
         {
@@ -344,10 +348,15 @@ impl NoticeStack {
     /// Escape on the focused stack: the front card goes, and with the last
     /// one focus goes back.
     fn dismiss_front(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(front) = self.shown.first().map(|shown| shown.id) {
+        let window_id = window.window_handle().window_id();
+        let mut here = self
+            .shown
+            .iter()
+            .filter(|card| card.notice.shows_in(window_id));
+        if let Some(front) = here.next().map(|shown| shown.id) {
             self.take_down(front, Takedown::Dismissed, cx);
         }
-        if self.shown.is_empty() {
+        if !any_shows_in(&self.shown, window_id) {
             self.leave_focus(window, cx);
         }
     }
@@ -525,6 +534,12 @@ impl Render for NoticeStack {
             .min(f32::from(window.viewport_size().width) - 32.)
             .max(0.);
         let expanded = self.hovered || self.focused;
+        // Another window's cards are set aside while this one is laid out.
+        let id = window.window_handle().window_id();
+        let elsewhere: Vec<Shown> = self
+            .shown
+            .extract_if(.., |card| !card.notice.shows_in(id))
+            .collect();
         let heights: Vec<f32> = self
             .shown
             .iter()
@@ -585,7 +600,11 @@ impl Render for NoticeStack {
             );
             cards.push((10 - index.min(10), card));
         }
-        for leaving in &self.leaving {
+        for leaving in self
+            .leaving
+            .iter()
+            .filter(|card| card.shown.notice.shows_in(id))
+        {
             animating = true;
             let card = draw(
                 &leaving.shown,
@@ -600,6 +619,9 @@ impl Render for NoticeStack {
             );
             cards.push((10 - leaving.index.min(10), card));
         }
+        self.shown.extend(elsewhere);
+        // Newest first, which is the highest id first.
+        self.shown.sort_by_key(|card| std::cmp::Reverse(card.id));
         // Front cards over back ones; a leaving card where it stood.
         cards.sort_by_key(|(z, _)| *z);
         if animating {
@@ -810,82 +832,4 @@ fn draw(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_pile_shows_two_slivers_and_hides_the_fourth() {
-        let heights = [60., 80., 40., 50.];
-        let front = place(0, &heights, false);
-        assert_eq!(
-            (front.inward, front.scale, front.opacity, front.content),
-            (0., 1., 1., 1.)
-        );
-        let second = place(1, &heights, false);
-        assert_eq!(second.inward, PEEK);
-        assert!((second.scale - 0.95).abs() < 1e-6);
-        // Every card takes the front card's height.
-        assert_eq!(second.height, 60.);
-        assert_eq!(second.content, 0.);
-        assert_eq!(place(2, &heights, false).opacity, 1.);
-        assert_eq!(place(3, &heights, false).opacity, 0.);
-        assert!((place(3, &heights, false).scale - 0.85).abs() < 1e-6);
-        assert_eq!(extent(&heights, false), 60. + 2. * PEEK);
-    }
-
-    #[test]
-    fn fanned_out_every_card_stands_at_its_own_height_one_gap_apart() {
-        let heights = [60., 80., 40.];
-        let third = place(2, &heights, true);
-        assert_eq!(third.inward, 60. + 80. + 2. * GAP);
-        assert_eq!((third.scale, third.height, third.content), (1., 40., 1.));
-        assert_eq!(extent(&heights, true), 180. + 2. * GAP);
-    }
-
-    fn card_pulled_toward_the_edge(pull: f32, now: Instant) -> Shown {
-        let mut look = Look::arriving(now);
-        look.inward.jump(PEEK, now);
-        look.height.jump(60., now);
-        look.opacity.jump(1., now);
-        look.scale.jump(1., now);
-        look.drag.jump(-pull, now);
-        Shown {
-            id: 0,
-            notice: super::super::Notice::new(lattice_ui::components::ToastLevel::Info, "t"),
-            key: "t".into(),
-            clock: None,
-            look,
-        }
-    }
-
-    #[test]
-    fn an_edge_swipe_leaves_from_where_the_card_is_drawn() {
-        let now = Instant::now();
-        let leaving = Leaving::new(
-            card_pulled_toward_the_edge(50., now),
-            0,
-            Some(SwipeDirection::Edge),
-            now,
-            false,
-        );
-        let look = &leaving.shown.look;
-        assert_eq!(look.inward.value(now) + look.drag.value(now), PEEK - 50.);
-    }
-
-    #[test]
-    fn under_reduced_motion_a_leaving_card_lands_at_once_and_only_fades() {
-        let now = Instant::now();
-        let leaving = Leaving::new(card_pulled_toward_the_edge(0., now), 0, None, now, true);
-        let look = &leaving.shown.look;
-        assert_eq!((look.inward.value(now), look.right.value(now)), (-24., 0.));
-        assert!((look.scale.value(now) - 0.96).abs() < 1e-6);
-        assert!(!look.inward.is_running(now) && !look.scale.is_running(now));
-        assert!(look.opacity.is_running(now));
-    }
-
-    #[test]
-    fn a_pull_the_card_may_not_travel_is_damped() {
-        assert_eq!(damp(16.), 4.);
-        assert_eq!(damp(-25.), -5.);
-    }
-}
+mod tests;
