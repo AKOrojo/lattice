@@ -1,0 +1,491 @@
+/**
+ * Selecting part of a formula in the visual engine (spec R-INL-2, R-BLK-4):
+ * the drag that starts or ends on one, the click that opens its field, and
+ * what copy, delete, typing, paste and an input method do with a piece.
+ *
+ * Clean implementation for Lattice; spec: docs/visual-editor-spec.md.
+ */
+import { Extension } from "@tiptap/core";
+import { Fragment, type Slice } from "@tiptap/pm/model";
+import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
+import { Transform } from "@tiptap/pm/transform";
+import type { EditorView } from "@tiptap/pm/view";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { drafting } from "../draft-lock";
+import { passageText } from "../paper-copy";
+import { formulaText, isHeld, nearestEnd, pieceText, readFormula, remainder, type Reading } from "./formula-glyphs";
+import { isFormula, PartSelection, selectionBetween, type Part, type Point, type ReadFormula } from "./part-selection";
+import { drawnFormula, pageMacros } from "./drawn-formula";
+import { registerPassage } from "./selected-passage";
+import { COPY_SYMBOLS_EVENT } from "./copy-symbols-event";
+import { join, type End } from "./tex-piece";
+
+/** Open a formula's field on `draft`, with `from`–`to` of it selected. */
+export type FieldRequest = { id: number; pos: number; draft: string; from: number; to: number };
+
+/**
+ * An input method composing beside a formula: the selection it was over, where it composes, and the
+ * paragraph made for it where the document has no line of text. All three move with every change.
+ */
+type Composing = { selection: Selection; caret: number; temp: number | null };
+type State = { request: FieldRequest | null; composing: Composing | null };
+
+const key = new PluginKey<State>("latticeFormulaParts");
+const SURFACE = ".lx-md-math, .lx-md-math-display";
+/** A press that moves less than this, in px, is a click. */
+const DRAG_PX = 3;
+let requests = 0;
+
+/** The formula at `pos` as the page draws it, or null where its TeX cannot be told apart symbol by symbol. */
+export function readAt(view: EditorView, pos: number): ReadFormula | null {
+  const node = view.state.doc.nodeAt(pos);
+  const dom = isFormula(node) ? view.nodeDOM(pos) : null;
+  const drawn = dom instanceof Element ? drawnFormula(dom) : null;
+  if (!drawn || drawn.formula.tex !== node!.attrs.tex) return null;
+  const reading = readFormula(drawn.element, drawn.formula);
+  return reading && { reading, formula: drawn.formula };
+}
+
+/** The formula whose drawing `target` is in, and its position. */
+function formulaUnder(view: EditorView, target: EventTarget | Element | null): { element: Element; pos: number } | null {
+  const element = (target as Element | null)?.closest?.(SURFACE);
+  if (!element || !view.dom.contains(element)) return null;
+  const node = element.closest(".lx-md-math, .lx-md-math-block")!;
+  const at = view.posAtDOM(node, 0);
+  // A block's view reports the position inside it or before it.
+  const pos = [at, at - 1].find((candidate) => candidate >= 0 && isFormula(view.state.doc.nodeAt(candidate)));
+  return pos == null ? null : { element, pos };
+}
+
+function pointAt(view: EditorView, event: MouseEvent): Point | null {
+  const under = typeof document.elementFromPoint === "function" ? document.elementFromPoint(event.clientX, event.clientY) : event.target as Element;
+  const formula = formulaUnder(view, under);
+  if (formula) {
+    const read = readAt(view, formula.pos);
+    const end = read && nearestEnd(read.reading, event.clientX, event.clientY);
+    return { pos: formula.pos, inside: end ? { ...read, end } : "whole" };
+  }
+  const found = view.posAtCoords({ left: event.clientX, top: event.clientY });
+  return found ? { pos: found.pos } : null;
+}
+
+/** A drag under way; `selection` is what it means while it is over, or started on, a formula. */
+type Drag = { anchor: Point; selection: Selection | null };
+const drags = new WeakMap<EditorView, Drag>();
+
+function show(view: EditorView, selection: Selection) {
+  // Both ways: a plain text selection calls itself equal to a partial one with the same ends.
+  const current = view.state.selection;
+  if (!selection.eq(current) || !current.eq(selection)) view.dispatch(view.state.tr.setSelection(selection));
+  // A read-only page takes no focus, so the editor writes nothing into the browser's selection; a copy needs one.
+  if (view.editable) return;
+  const anchor = view.domAtPos(selection.anchor);
+  const head = view.domAtPos(selection.head);
+  view.dom.ownerDocument.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, head.node, head.offset);
+}
+
+/** The document changed under a drag: what it started on is no longer there. */
+function stale(view: EditorView, point: Point): boolean {
+  const { doc } = view.state;
+  if (point.pos > doc.content.size) return true;
+  if (!point.inside) return false;
+  const node = doc.nodeAt(point.pos);
+  return !isFormula(node) || (point.inside !== "whole" && node!.attrs.tex !== point.inside.formula.tex);
+}
+
+function press(view: EditorView, event: MouseEvent): boolean {
+  if (event.button !== 0 || event.shiftKey || event.ctrlKey || drafting(view.state)) return false;
+  const formula = formulaUnder(view, event.target);
+  if (!formula) {
+    pressText(view, event);
+    return false;
+  }
+  event.preventDefault();
+  const { selection } = view.state;
+  // A press on the formula already selected keeps its field, so the focus stays there until a drag starts.
+  const selected = selection instanceof NodeSelection && selection.from === formula.pos;
+  if (view.editable && !selected) view.focus();
+  const anchor = pointAt(view, event) ?? { pos: formula.pos, inside: "whole" as const };
+  const drag: Drag = { anchor, selection: null };
+  drags.set(view, drag);
+  let moved = false;
+  const move = (next: MouseEvent) => {
+    if (!moved && Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) < DRAG_PX) return;
+    if (!moved && view.editable) view.focus();
+    moved = true;
+    const head = pointAt(view, next);
+    if (!head || stale(view, anchor)) return;
+    drag.selection = selectionBetween(view.state.doc, anchor, head);
+    show(view, drag.selection);
+  };
+  follow(view, move, () => {
+    if (!moved && !stale(view, anchor)) click(view, formula.pos, anchor, event.detail);
+  });
+  return true;
+}
+
+/** A drag that starts in text is the browser's, until it runs onto a formula. */
+function pressText(view: EditorView, press: MouseEvent) {
+  let drag: Drag | null = null;
+  follow(view, (next) => {
+    // Folding, zooming and resizing take their presses by preventing them, after this handler has seen them.
+    if (press.defaultPrevented) return;
+    if (!drag) {
+      // Asked at the first move, before the page can have scrolled.
+      const anchor = view.posAtCoords({ left: press.clientX, top: press.clientY });
+      if (!anchor) return;
+      drag = { anchor: { pos: anchor.pos }, selection: null };
+      drags.set(view, drag);
+    }
+    const head = pointAt(view, next);
+    if (!head || stale(view, drag.anchor)) return;
+    if (!head.inside && !drag.selection) return;
+    drag.selection = selectionBetween(view.state.doc, drag.anchor, head);
+    show(view, drag.selection);
+    if (!head.inside) drag.selection = null;
+  }, () => {});
+}
+
+/** Stops the drag a view is following. */
+const following = new WeakMap<EditorView, () => void>();
+
+function follow(view: EditorView, move: (event: MouseEvent) => void, release: () => void) {
+  following.get(view)?.();
+  const owner = view.dom.ownerDocument;
+  const moved = (event: MouseEvent) => {
+    // The release happened where no event reached the page.
+    if (event.buttons === 0) end();
+    else move(event);
+  };
+  const end = () => {
+    owner.removeEventListener("mousemove", moved);
+    owner.removeEventListener("mouseup", up, true);
+    drags.delete(view);
+    following.delete(view);
+  };
+  following.set(view, end);
+  const up = () => {
+    end();
+    release();
+  };
+  owner.addEventListener("mousemove", moved);
+  // Captured: the selection is settled before anything on the page reads it at this release.
+  owner.addEventListener("mouseup", up, true);
+}
+
+function click(view: EditorView, pos: number, at: Point, detail: number) {
+  if (!view.editable) {
+    // Nothing to open: a double-click selects the symbol itself.
+    if (detail >= 2 && at.inside && at.inside !== "whole") show(view, selectionBetween(view.state.doc, at, at));
+    return;
+  }
+  const node = view.state.doc.nodeAt(pos)!;
+  if (detail >= 2 && at.inside && at.inside !== "whole") {
+    const { item, onBase } = at.inside.end;
+    const source = onBase && item.base && !item.fused ? item.base : item;
+    openField(view, pos, String(node.attrs.tex), source.s, source.e);
+    return;
+  }
+  const { selection } = view.state;
+  if (!(selection instanceof NodeSelection) || selection.from !== pos) view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
+}
+
+function openField(view: EditorView, pos: number, draft: string, from: number, to: number) {
+  const request: FieldRequest = { id: (requests += 1), pos, draft, from, to };
+  view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)).setMeta(key, { request }));
+}
+
+/** Open the field with the part's piece replaced by `text`, or selected when there is nothing to put there. */
+function replaceInField(view: EditorView, part: Part, text: string | null) {
+  const { tex } = part.formula;
+  const { from, to } = part.piece;
+  if (text == null) return openField(view, part.pos, tex, from, to);
+  // A command word, typed or already there, must not swallow the letters after it.
+  const head = join(tex.slice(0, from), text);
+  openField(view, part.pos, join(head, tex.slice(to)), head.length, head.length);
+}
+
+/** The part whose field must take an edit: the selection lies within one formula, or a formula would not stay whole. */
+function fieldPart(selection: PartSelection): Part | null {
+  const [first] = selection.parts;
+  if (!first) return null;
+  if (selection.from === first.pos && selection.to === first.pos + selection.$from.doc.nodeAt(first.pos)!.nodeSize) return first;
+  return selection.parts.find((part) => remainder(part.reading, part.piece, part.formula) === null) ?? null;
+}
+
+const partSelection = (view: EditorView) =>
+  view.editable && !drafting(view.state) && view.state.selection instanceof PartSelection && view.state.selection.parts.length
+    ? view.state.selection
+    : null;
+
+/** Delete the selected piece, or show it in the field where the formula would not stay whole without it. */
+function remove(view: EditorView, selection: PartSelection) {
+  const broken = selection.parts.find((part) => remainder(part.reading, part.piece, part.formula) === null);
+  if (broken) replaceInField(view, broken, null);
+  else view.dispatch(view.state.tr.deleteSelection().scrollIntoView());
+}
+
+/**
+ * Text arriving over the selection. True when the field took it; false when the
+ * selection has been deleted and the text belongs at the caret.
+ */
+function takeText(view: EditorView, selection: PartSelection, text: string | null): boolean {
+  const part = fieldPart(selection);
+  if (part) {
+    replaceInField(view, part, text);
+    return true;
+  }
+  view.dispatch(view.state.tr.deleteSelection());
+  return false;
+}
+
+/** TeX copied from the page carries its dollars; the formula's field holds none. */
+export function withoutDollars(text: string): string {
+  return /^\s*(\$\$?)((?:\\.|[^\\$])+)\1\s*$/.exec(text)?.[2]?.trim() ?? text;
+}
+
+/** The selection as the symbols the page shows, formulas included (⇧⌘C). */
+function selectionSymbols(state: EditorState, view: EditorView): string {
+  const { selection, doc, schema } = state;
+  const transform = new Transform(doc);
+  const formulas: number[] = [];
+  doc.nodesBetween(selection.from, selection.to, (node, pos) => {
+    if (isFormula(node)) formulas.push(pos);
+    return !isFormula(node);
+  });
+  const parts = selection instanceof PartSelection ? selection.parts : [];
+  for (const pos of formulas.reverse()) {
+    const node = doc.nodeAt(pos)!;
+    const text = symbolsAt(view, pos, parts.find((candidate) => candidate.pos === pos));
+    if (!text) transform.delete(pos, pos + node.nodeSize);
+    else transform.replaceWith(pos, pos + node.nodeSize, Fragment.from(node.isInline ? schema.text(text) : schema.nodes.paragraph!.create(null, schema.text(text))));
+  }
+  return passageText(transform.doc, schema, transform.mapping.map(selection.from, -1), transform.mapping.map(selection.to, 1));
+}
+
+/** The formula at `pos`, or the selected piece of it, as plain text. A formula never drawn or read is rendered. */
+function symbolsAt(view: EditorView, pos: number, part?: Part): string {
+  if (part) return pieceText(part.reading, part.piece);
+  const node = view.state.doc.nodeAt(pos)!;
+  const tex = String(node.attrs.tex);
+  const dom = view.nodeDOM(pos);
+  const drawn = dom instanceof Element ? drawnFormula(dom) : null;
+  const formula = drawn?.formula ?? { tex, display: !node.isInline, macros: pageMacros(view.dom) };
+  return formulaText(formula, drawn?.element) ?? tex;
+}
+
+function copySymbols(view: EditorView): boolean {
+  if (view.state.selection.empty) return false;
+  void writeText(selectionSymbols(view.state, view));
+  return true;
+}
+
+/** Where each partial formula's highlight goes, and the symbols of it that stay clear. */
+export function partRects(view: EditorView, part: Part): { selected: DOMRect[]; clear: DOMRect[] } {
+  // Read again: the page may have redrawn the formula since it was selected.
+  const read = readAt(view, part.pos);
+  const selected: DOMRect[] = [];
+  const clear: DOMRect[] = [];
+  if (!read) return { selected, clear };
+  for (const ink of read.reading.ink) (ink.end && isHeld(part.piece, { ...ink, end: sameEnd(read.reading, part, ink.end) }) ? selected : clear).push(...ink.rects());
+  return { selected, clear };
+}
+
+/** `end` of a later reading of the same TeX, as an end of the reading the piece was made from. */
+function sameEnd(reading: Reading, part: Part, end: End): End {
+  return reading.tree === part.reading.tree ? end : { ...end, item: part.reading.tree.items[end.item.id]! };
+}
+
+function keydown(view: EditorView, event: KeyboardEvent): boolean {
+  if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "c") return copySymbols(view);
+  const selection = partSelection(view);
+  if (!selection || event.isComposing || event.keyCode === 229) return false;
+  if (event.key === "Backspace" || event.key === "Delete") {
+    remove(view, selection);
+    return true;
+  }
+  if (event.metaKey || event.ctrlKey) return false;
+  if (event.key === "Enter") return takeText(view, selection, null);
+  if (event.key.length !== 1) return false;
+  const part = fieldPart(selection);
+  if (part) replaceInField(view, part, event.key);
+  // Left to the browser, the key then types at the caret the deletion leaves.
+  else view.dispatch(view.state.tr.deleteSelection());
+  return Boolean(part);
+}
+
+function cut(view: EditorView, event: ClipboardEvent): boolean {
+  const selection = partSelection(view);
+  if (!selection || !event.clipboardData) return false;
+  const broken = selection.parts.find((part) => remainder(part.reading, part.piece, part.formula) === null);
+  if (!broken) return false;
+  const { dom, text } = view.serializeForClipboard(selection.content());
+  event.clipboardData.setData("text/html", dom.innerHTML);
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
+  replaceInField(view, broken, null);
+  return true;
+}
+
+/**
+ * An input method composes where the caret is, and over a selected atom would
+ * take the whole formula with it. So it composes beside the formula, and what
+ * it wrote then moves into the field, or stays as text where the selection
+ * could be deleted outright.
+ */
+function compositionstart(view: EditorView) {
+  const selection = partSelection(view);
+  if (!selection) return false;
+  const part = fieldPart(selection);
+  if (!part) {
+    view.dispatch(view.state.tr.deleteSelection());
+    return false;
+  }
+  const { doc, schema, tr } = view.state;
+  const after = part.pos + doc.nodeAt(part.pos)!.nodeSize;
+  // A text caret only: a block beside the formula would be selected, and composed over, instead.
+  const beside = Selection.findFrom(doc.resolve(after), 1, true) ?? Selection.findFrom(doc.resolve(part.pos), -1, true);
+  let temp: number | null = null;
+  if (!beside) tr.insert((temp = after), schema.nodes.paragraph!.create()).setMeta("addToHistory", false);
+  const caret = beside ? beside.from : after + 1;
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, caret)).setMeta(key, { composing: { selection, caret, temp } }));
+  return false;
+}
+
+function compositionend(view: EditorView, event: CompositionEvent) {
+  if (!key.getState(view.state)?.composing) return false;
+  const written = event.data;
+  // After the editor has read the composed text from the page.
+  setTimeout(() => {
+    if (view.isDestroyed) return;
+    const under = key.getState(view.state)!.composing;
+    // Gone with its formula or its place: what was written stays where it is.
+    if (!under) return;
+    const { caret } = under;
+    const to = caret + written.length;
+    if (written && to <= view.state.doc.content.size && view.state.doc.textBetween(caret, to) === written) view.dispatch(view.state.tr.delete(caret, to));
+    const { composing } = key.getState(view.state)!;
+    if (!composing) return;
+    const made = composing.temp == null ? null : view.state.doc.nodeAt(composing.temp);
+    if (made?.type.name === "paragraph" && !made.content.size) view.dispatch(view.state.tr.delete(composing.temp!, composing.temp! + made.nodeSize).setMeta("addToHistory", false));
+    const { selection } = key.getState(view.state)!.composing ?? composing;
+    view.dispatch(view.state.tr.setMeta(key, { composing: null }));
+    const part = selection instanceof PartSelection ? fieldPart(selection) : null;
+    if (part && written) replaceInField(view, part, written);
+    else if (!written) show(view, selection);
+  }, 60);
+  return false;
+}
+
+function applied(tr: Transaction, previous: State, state: EditorState): State {
+  const meta = (tr.getMeta(key) ?? {}) as Partial<State>;
+  return { request: meta.request ?? keptRequest(tr, previous.request, state), composing: "composing" in meta ? meta.composing! : movedComposing(tr, previous.composing) };
+}
+
+function keptRequest(tr: Transaction, previous: FieldRequest | null, state: EditorState): FieldRequest | null {
+  if (!previous || !(state.selection instanceof NodeSelection)) return null;
+  const pos = tr.mapping.map(previous.pos);
+  return state.selection.from === pos ? { ...previous, pos } : null;
+}
+
+/** Null once the formula it was over is gone or rewritten, or the place it composes at is. */
+function movedComposing(tr: Transaction, previous: Composing | null): Composing | null {
+  if (!previous || !tr.docChanged) return previous;
+  const selection = previous.selection.map(tr.doc, tr.mapping);
+  const caret = tr.mapping.mapResult(previous.caret, -1);
+  if (!(selection instanceof PartSelection) || caret.deleted) return null;
+  return { selection, caret: caret.pos, temp: previous.temp == null ? null : tr.mapping.map(previous.temp, -1) };
+}
+
+/** The field the last click, key or paste asked for, while its formula stays selected. */
+export const fieldRequest = (state: EditorState) => key.getState(state)?.request ?? null;
+
+/** The selected pieces as a quote says them, and where the last one ends on screen. */
+function passage(view: EditorView) {
+  const { selection, schema, doc } = view.state;
+  if (!(selection instanceof PartSelection) || !selection.parts.length) return null;
+  const last = selection.parts.at(-1)!;
+  const ends = last.pos + doc.nodeAt(last.pos)!.nodeSize === selection.to;
+  return {
+    text: passageText(selection.patched(doc), schema, selection.from, selection.to),
+    end: ends ? partRects(view, last).selected.at(-1) : undefined,
+  };
+}
+
+function formulaPartsPlugin(): Plugin<State> {
+  return new Plugin<State>({
+    key,
+    view(view) {
+      const copy = () => {
+        // A read-only page takes no focus: its selection says where the person is.
+        const at = view.dom.ownerDocument.getSelection()?.anchorNode;
+        if (view.hasFocus() || (!view.editable && at && view.dom.contains(at))) copySymbols(view);
+      };
+      registerPassage(view.dom, () => passage(view));
+      window.addEventListener(COPY_SYMBOLS_EVENT, copy);
+      return {
+        destroy: () => {
+          following.get(view)?.();
+          window.removeEventListener(COPY_SYMBOLS_EVENT, copy);
+        },
+      };
+    },
+    state: {
+      init: () => ({ request: null, composing: null }),
+      apply: (tr, previous, _old, state) => applied(tr, previous, state),
+    },
+    props: {
+      // The page's own reading of the range would forget which piece is meant.
+      createSelectionBetween(view, $anchor, $head) {
+        const drag = drags.get(view);
+        if (drag?.selection && drag.selection.$anchor.doc === $anchor.doc) return drag.selection;
+        const { selection } = view.state;
+        return selection instanceof PartSelection && selection.anchor === $anchor.pos && selection.head === $head.pos ? selection : null;
+      },
+      clipboardTextSerializer(_slice: Slice, view: EditorView) {
+        const { selection, doc, schema } = view.state;
+        if (!(selection instanceof PartSelection)) return "";
+        return passageText(selection.patched(doc), schema, selection.from, selection.to);
+      },
+      handleKeyDown: keydown,
+      handleTextInput(view, _from, _to, text) {
+        const selection = partSelection(view);
+        if (!selection) return false;
+        if (!takeText(view, selection, text)) view.dispatch(view.state.tr.insertText(text));
+        return true;
+      },
+      handlePaste(view, event) {
+        const selection = partSelection(view);
+        const text = event.clipboardData?.getData("text/plain");
+        // False after a deletion: the editor then pastes at the caret, as it would anywhere.
+        return selection && text ? takeText(view, selection, withoutDollars(text)) : false;
+      },
+      handleDOMEvents: {
+        mousedown: press,
+        cut,
+        compositionstart,
+        compositionend,
+        beforeinput(view, event) {
+          const selection = partSelection(view);
+          if (!selection || !event.inputType.startsWith("delete") || event.inputType === "deleteByCut") return false;
+          event.preventDefault();
+          remove(view, selection);
+          return true;
+        },
+        // Dragging the selection would move whole formulas.
+        dragstart(view, event) {
+          if (!(view.state.selection instanceof PartSelection)) return false;
+          event.preventDefault();
+          return true;
+        },
+      },
+    },
+  });
+}
+
+export const FormulaParts = Extension.create({
+  name: "latticeFormulaParts",
+  // Before the editor's own Backspace and Delete, and before the text serializer for a copy.
+  priority: 1500,
+  addProseMirrorPlugins: () => [formulaPartsPlugin()],
+});

@@ -37,6 +37,9 @@ import { AnnotationForm } from "../../../comments/annotation-form";
 import type { AnnotationIntent, NoteProgress } from "../../../comments/editor-comment-data";
 import { commentDraft, setCommentDraft } from "../source-overlays";
 import { drawnBlock, drawnBox } from "../block-notes";
+import { partOffsets } from "../formula-part/part-offsets";
+import type { PartSelection } from "../formula-part/part-selection";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { useChromeRequest, type ChromeHost } from "./chrome-host";
 import type { SourceMap } from "../source-map";
 import { popupMotionClassName } from "../../../../components/ui/popup-motion";
@@ -249,13 +252,14 @@ function anchorDraft(editor: Editor, host: ChromeHost, draft: Draft | null) {
   if (draft?.whole ?? editor.state.selection instanceof AllSelection) {
     return { from: 0, to: map.text.length, quote: map.text };
   }
-  const exactFrom = map.positionToOffset(range.from);
-  const exactTo = map.positionToOffset(range.to, "before");
+  const exact = range.selection ? partOffsets(range.selection, map) : null;
+  const exactFrom = exact ? exact.from : map.positionToOffset(range.from);
+  const exactTo = exact ? exact.to : map.positionToOffset(range.to, "before");
   if (exactFrom == null || exactTo == null || exactTo <= exactFrom) return { error: "locate" as const };
   const { doc } = editor.state;
   const { from, to } = doc.resolve(range.from).sameParent(doc.resolve(range.to))
     ? { from: exactFrom, to: exactTo }
-    : wholeLines(map, range, exactFrom, exactTo);
+    : wholeLines(map, range, exactFrom, exactTo, doc);
   // A display formula's own lines end with the line ending and the blank lines after it, which are not the formula.
   const block = doc.nodeAt(range.from);
   const formula = block?.type.name === "latticeMathBlock" && range.to === range.from + block.nodeSize;
@@ -273,7 +277,9 @@ function anchorDraft(editor: Editor, host: ChromeHost, draft: Draft | null) {
 function composerAnchor(editor: Editor): { box: DOMRect; placement: "bottom" | "bottom-start" } {
   const { selection, doc } = editor.state;
   const range = commentDraft(editor.state);
-  const at = (range && drawnBlock(doc, range.from, range.to)?.from) ?? (selection instanceof NodeSelection ? selection.from : null);
+  // A passage that starts in a display formula has no first line: the composer opens under the formula.
+  const formula = range && doc.nodeAt(range.from)?.type.name === "latticeMathBlock" ? range.from : null;
+  const at = (range && drawnBlock(doc, range.from, range.to)?.from) ?? formula ?? (selection instanceof NodeSelection ? selection.from : null);
   const element = at == null ? null : editor.view.nodeDOM(at);
   if (element instanceof Element) {
     const box = drawnBox(element).getBoundingClientRect();
@@ -295,7 +301,11 @@ function composerAnchor(editor: Editor): { box: DOMRect; placement: "bottom" | "
  * item's syntax and ends inside another's. `range` is the selection in the
  * editor; `from` and `to` are its exact offsets in `map`'s text.
  */
-function wholeLines(map: SourceMap, range: { from: number; to: number }, from: number, to: number) {
+function wholeLines(map: SourceMap, range: { from: number; to: number; selection?: PartSelection }, from: number, to: number, doc: ProseMirrorNode) {
+  // An end inside a formula stays where it is: the line's edge would take the whole formula.
+  const parts = range.selection?.parts ?? [];
+  const startsInside = parts.some((part) => part.pos === range.from);
+  const endsInside = parts.some((part) => part.pos + doc.nodeAt(part.pos)!.nodeSize === range.to);
   const { text } = map;
   let lineStart = text.lastIndexOf("\n", from - 1) + 1;
   if (lineStart === 0 && text.charCodeAt(0) === 0xfeff) lineStart = 1;
@@ -303,8 +313,8 @@ function wholeLines(map: SourceMap, range: { from: number; to: number }, from: n
   if (lineEnd < 0) lineEnd = text.length;
   else if (text[lineEnd - 1] === "\r") lineEnd -= 1;
   return {
-    from: lineStart < from && map.offsetToPosition(lineStart, "forward") === range.from ? lineStart : from,
-    to: lineEnd > to && map.offsetToPosition(lineEnd, "backward") === range.to ? lineEnd : to,
+    from: !startsInside && lineStart < from && map.offsetToPosition(lineStart, "forward") === range.from ? lineStart : from,
+    to: !endsInside && lineEnd > to && map.offsetToPosition(lineEnd, "backward") === range.to ? lineEnd : to,
   };
 }
 
