@@ -253,7 +253,8 @@ The agent list differs by system: Claude Desktop exists on macOS and Windows onl
 <li><code>list_annotations</code> — the annotations of a project, with their notes, status and replies, filtered by status or file. A proposal or question on a note names the program that made it (<code>program</code>, null for the in-app Agent), so a program can tell its own from another program&#39;s or the Agent&#39;s.</li>
 <li><code>compile_status</code> — how the last build ended, with each problem&#39;s file, line, severity and message.</li>
 <li><code>pdf_position</code> — the page of the compiled PDF on screen and how many pages it has.</li>
-<li><code>search_literature</code>, <code>cite</code>, <code>upgrade_bibliography</code> — the same literature lookup and bibliography changes the Agent&#39;s panel has: a citation is resolved and verified by Lattice, and <code>upgrade_bibliography</code> replaces preprints with their published records.</li>
+<li><code>search_literature</code>, <code>cite</code>, <code>upgrade_bibliography</code> — the same literature lookup and bibliography changes the Agent&#39;s panel has: a citation is resolved and verified by Lattice, and <code>upgrade_bibliography</code> replaces preprints with their published records.
+For a web page or PDF, <code>cite</code> also answers with where each field was read, what no source gave, where the page differs from the entry you have, and what to do next.</li>
 </ul>
 <p>Writing:</p>
 <ul>

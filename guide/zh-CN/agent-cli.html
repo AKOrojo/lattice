@@ -253,7 +253,8 @@ main.home-page ul li a:first-child:hover { text-decoration: underline; }
 <li><code>list_annotations</code>——项目的批注, 含内容、状态和回复, 可按状态或文件筛选。批注上的提议或提问会注明是哪个程序做的 (<code>program</code>, 内置 Agent 做的为 null), 程序由此分得清是自己的、别的程序的还是 Agent 的。</li>
 <li><code>compile_status</code>——上一次编译的结果, 以及每个问题的文件、行号、级别和说明。</li>
 <li><code>pdf_position</code>——屏幕上编译出的 PDF 的页码和总页数。</li>
-<li><code>search_literature</code>、<code>cite</code>、<code>upgrade_bibliography</code>——和 AI 助手面板里同样的文献检索与参考文献改动: 引用由 Lattice 解析和核实, <code>upgrade_bibliography</code> 把预印本换成正式发表记录。</li>
+<li><code>search_literature</code>、<code>cite</code>、<code>upgrade_bibliography</code>——和 AI 助手面板里同样的文献检索与参考文献改动: 引用由 Lattice 解析和核实, <code>upgrade_bibliography</code> 把预印本换成正式发表记录。
+引用网页或 PDF 时, <code>cite</code> 还会写明每个字段从哪里读到、哪些字段没有来源、网页和已有条目哪里不一致, 以及下一步怎么做。</li>
 </ul>
 <p>写入:</p>
 <ul>
