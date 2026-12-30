@@ -8,7 +8,7 @@
 use super::*;
 use crate::papers::bundle::{fetch_web_bundle, web_reference_id, PaperMetadata};
 use crate::papers::test_support::TestProject;
-use crate::papers::web_bundle::Had;
+use crate::papers::web_bundle::{capture, Had, Web};
 use crate::papers::web_pictures::LARGEST_PICTURES;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -276,6 +276,85 @@ fn a_figure_without_an_id_is_found_by_its_place_on_the_page() {
     assert!(plan_with(&|_| served(changed.clone()), root, &id).unwrap().is_none());
 }
 
+/// Found on huggingface.co/spaces/HuggingFaceTB/smol-training-playbook, whose
+/// charts share an id: each caption must get its own chart, not the first one's.
+#[test]
+fn figures_sharing_an_id_are_told_apart_by_place() {
+    let chart = |title: &str| {
+        format!(
+            r#"<figure class="html-embed html-embed--downloadable" id="d3-line-chart"><div class="html-embed__card"><div class="d3-line-chart"></div><canvas width="600" height="300"></canvas></div><figcaption>{title}</figcaption></figure>"#
+        )
+    };
+    let html = article(&[chart("Attention Loss"), chart("Doc Masking Loss")].concat());
+    let (project, id) = stored_page(html.clone());
+    let root = &project.root;
+
+    let plan = plan_with(&|_| served(html.clone()), root, &id).unwrap().unwrap();
+    let nth = |index| FigureAt::Nth { index, total: 2 };
+    assert_eq!(plan.figures, [(0, nth(0)), (1, nth(1))]);
+    // With no way to tell them apart, both keep their links.
+    let refused = |_: &str| Err(DownloadError { message: "403".into(), offline: false });
+    assert!(plan_with(&refused, root, &id).unwrap().is_none());
+}
+
+/// The ask to show each figure's still above its own link, on every page of up
+/// to four figures whatever ids they carry or share: what is planned for a link
+/// is that link's figure, and one that cannot be singled out is left alone.
+#[test]
+fn every_planned_figure_is_the_one_its_link_stands_for() {
+    const IDS: [Option<&str>; 3] = [None, Some("a"), Some("b")];
+    for count in 1..=4u32 {
+        for case in 0..IDS.len().pow(count) {
+            let ids: Vec<Option<&str>> =
+                (0..count).map(|n| IDS[case / IDS.len().pow(n) % IDS.len()]).collect();
+            let figures: String = ids
+                .iter()
+                .enumerate()
+                .map(|(n, id)| {
+                    let id = id.map(|id| format!(r#" id="{id}""#)).unwrap_or_default();
+                    format!(r#"<figure{id}><canvas width="600" height="300"></canvas><figcaption>Momentum curve number {n}.</figcaption></figure>"#)
+                })
+                .collect();
+            let html = article(&figures);
+            let (project, id) = stored_page(html.clone());
+            for downloads in [true, false] {
+                let download = |_: &str| match downloads {
+                    true => served(html.clone()),
+                    false => Err(DownloadError { message: "403".into(), offline: false }),
+                };
+                let planned = plan_with(&download, &project.root, &id)
+                    .unwrap()
+                    .map(|plan| plan.figures)
+                    .unwrap_or_default();
+                // The figure the web view would find, by its own two lookups.
+                let shown: Vec<(usize, usize)> = planned
+                    .into_iter()
+                    .map(|(link, at)| {
+                        let figure = match at {
+                            FigureAt::Nth { index, .. } => index,
+                            FigureAt::Id(name) => {
+                                ids.iter().position(|id| *id == Some(name.as_str())).unwrap()
+                            }
+                        };
+                        (link, figure)
+                    })
+                    .collect();
+                // With the page in hand every figure is found; without it, those
+                // whose id is theirs alone.
+                let expected: Vec<(usize, usize)> = (0..ids.len())
+                    .filter(|&n| {
+                        downloads
+                            || ids[n].is_some()
+                                && ids.iter().filter(|id| **id == ids[n]).count() == 1
+                    })
+                    .map(|n| (n, n))
+                    .collect();
+                assert_eq!(shown, expected, "{ids:?}, downloads: {downloads}");
+            }
+        }
+    }
+}
+
 /// A site may refuse Lattice's own download and still open in a browser; the
 /// figures the text names by id are photographed all the same.
 #[test]
@@ -293,6 +372,51 @@ fn a_refused_download_leaves_the_named_figures_to_photograph() {
         .map(|(n, (name, _))| (n, FigureAt::Id(name.to_string())))
         .collect();
     assert_eq!(plan.figures, named);
+}
+
+/// The captain's ask for huggingface.co/spaces/trl-lib/how-we-built-asyncgrpotrainer:
+/// a page that is only the window around a frame has its figures photographed
+/// in that frame, found by the rule its text was read by.
+#[test]
+fn figures_in_the_frame_a_page_shows_are_photographed_in_the_frame() {
+    let app = "https://trl-lib-how-we-built-asyncgrpotrainer.hf.space/?__theme=system";
+    let wrapper = format!(
+        r#"<html><body><p>Fetching metadata from the HF Docker repository...</p><iframe src="{app}" aria-label="docker space app" class="space-iframe"></iframe></body></html>"#
+    );
+    let embed = |name: &str| {
+        format!(
+            r#"<figure data-embed-src="{name}.html" class="html-embed"><div class="html-embed-container"><iframe srcdoc="<!DOCTYPE html><div></div>"></iframe></div><figcaption><strong>{name}</strong> The rollout process sends requests to vLLM.</figcaption></figure>"#
+        )
+    };
+    let framed = article(&[embed("asyncgrpo-loop"), embed("process-boundary")].concat());
+    let download = |url: &str| {
+        let html = if url == app { framed.clone() } else { wrapper.clone() };
+        Ok(Download { html, url: url.into() })
+    };
+    let project = TestProject::new("");
+    let render = |_: &str| Err("no key".to_string());
+    let picture = |_: &str, _: &str, _: usize| Ok(None);
+    let web = Web { download: &download, linked: &download, picture: &picture, render: &render };
+    let captured = capture(&web, URL, Had::default(), None, &AtomicBool::new(false)).unwrap();
+    let id = web_reference_id(URL);
+    let dir = folder(&project.root, &id);
+    fs::create_dir_all(&dir).unwrap();
+    captured.write(&dir, &id, URL).unwrap().write(&dir).unwrap();
+
+    let plan = plan_with(&download, &project.root, &id).unwrap().unwrap();
+    assert_eq!(plan.url, app);
+    let nth = |index| FigureAt::Nth { index, total: 2 };
+    assert_eq!(plan.figures, [(0, nth(0)), (1, nth(1))]);
+
+    // Offline for the frame, the page waits.
+    let offline = |url: &str| {
+        if url == app {
+            unreachable(url)
+        } else {
+            download(url)
+        }
+    };
+    assert!(plan_with(&offline, &project.root, &id).is_err());
 }
 
 /// The web view asks nothing of this computer or its network by address:
