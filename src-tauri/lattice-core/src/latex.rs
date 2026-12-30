@@ -4,6 +4,7 @@
 //!   a time and abortable from the UI; `prewarm` shortens a cold first build;
 //!   `preamble_format` keeps a pdfLaTeX format of the document's preamble so
 //!   passes skip loading it; `build_steps` times the passes it runs.
+//! - `engine_args` names the engine and the shell escape a latexmk run gets.
 //! - `changes` builds the PDF with the changes between two versions marked,
 //!   and review mode's, with the changes since its base.
 //! - `compile_root` picks the document a build compiles: the manifest
@@ -43,6 +44,7 @@ mod cjk_text;
 pub use cjk_text::loaded_font_package;
 mod compile_root;
 mod diagnostic_paths;
+mod engine_args;
 mod engine_mismatch;
 mod figure_preview;
 mod missing_tex;
