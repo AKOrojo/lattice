@@ -142,7 +142,11 @@ impl PdfView {
         cx: &mut Context<Self>,
     ) {
         self.compound_click(event, cx);
-        self.selecting = false;
+        // Releases outside the pages reach here too (`on_mouse_up_out`, in the
+        // capture phase, ahead of any `stop_propagation`): a click on the
+        // paper reader's actions or elsewhere in the window ends no selection,
+        // and offering again would bring the actions back.
+        let selected = std::mem::take(&mut self.selecting);
         let pressed = self.pressed_caret.take();
         let collapsed = self.selection.is_none_or(|selection| selection.is_empty());
         let unmoved = collapsed
@@ -170,7 +174,7 @@ impl PdfView {
         if collapsed || link.is_some() || on_note {
             self.selection = None;
             cx.notify();
-        } else {
+        } else if selected {
             // A drag or a Shift-click that selected text offers Annotate.
             self.offer_annotate(cx);
         }
