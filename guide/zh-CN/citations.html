@@ -333,7 +333,8 @@ main.home-page ul li a:first-child:hover { text-decoration: underline; }
 没有任何来源给出的字段会留空。
 再次添加同一个链接时，只填条目里还空着的字段；你手填或核对过的值不会变。
 让 AI 助手引用链接时，它的回答还会写明每个字段从哪里读到，标题、作者、年份里哪一项没有来源，以及网页和你的条目哪里不一致，由你来选。
-网页没写作者或日期时，<code>bibcite</code> 还可能用该网页的地址去查 Hacker News 的公开搜索。</p>
+网页没写作者或日期时，<code>bibcite</code> 还可能用该网页的地址去查 Hacker News 的公开搜索。
+按网址添加 PDF 时，如果 Lattice 已经下载好了文件，<code>bibcite</code> 直接读这一份，所以网站拒绝 <code>bibcite</code> 自己下载时也不会缺作者或年份。</p>
 <p>预印本的正式发表版只有在标题和作者列表都与找到的记录一致时，才会并入条目。
 两者不一致时，哪怕只是作者名字的写法不同（会议论文集记录写作“Dan Fu”，arXiv 写作“Daniel Y. Fu”），论文仍按找到的记录添加，<strong>检查引用</strong> 会把正式发表版放在旁边供你比对。</p>
 <div class="callout callout-note" role="note"><div class="callout-title"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4M8 4.8h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>说明</span></div><div class="callout-body"><p>解析过的 DOI 会在本地缓存 24 小时，重复引用同一篇论文瞬间完成。OpenAlex 与 Crossref 查询可经由 Lattice 公共文献服务兜底（仅发送查询词或编号，绝不上传你的项目文件或个人 API Key）。如需更高的 Semantic Scholar 速率，可在 <strong>设置 › 文献服务</strong> 中填入自己的 Key。</p>
