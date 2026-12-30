@@ -185,11 +185,19 @@ impl Run {
                     // slow runner can read the stack after it went (LEO-103),
                     // so its entry in the app's log counts as well.
                     let logged = self.logged_since(before.as_deref(), cx);
+                    // `done` sees the actions gone for one poll only: they must
+                    // also not be offered again once the click's release has
+                    // had time to read the selection back.
+                    let again = self
+                        .wait_for(cx, Duration::from_secs(1), |_, cx| {
+                            reader.read(cx).quote_offer().is_some()
+                        })
+                        .await;
                     steps.check(
                         "the PDF's Copy source link copies the PDF at the passage's page, its words as the title",
-                        done && copied.as_deref() == Some(expected_link.as_str())
+                        done && !again && copied.as_deref() == Some(expected_link.as_str())
                             && titles.iter().chain(&logged).any(|title| title == "Source link copied"),
-                        json!({ "copied": copied, "expected": expected_link, "notices": titles, "logged": logged }),
+                        json!({ "gone": done, "again": again, "copied": copied, "expected": expected_link, "notices": titles, "logged": logged }),
                     );
                 }
                 QuoteAction::Note => {
