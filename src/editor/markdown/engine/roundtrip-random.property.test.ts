@@ -1,0 +1,215 @@
+/**
+ * Saving a file the visual editor changed, then opening it again, shows what
+ * the editor showed, and the blocks the edit did not touch keep their bytes
+ * (spec R-RT-2), over random files and random edits.
+ *
+ * A failure prints fast-check's seed and the shortest failing case. For a wide
+ * search, set LATTICE_ROUNDTRIP_RUNS and LATTICE_ROUNDTRIP_SEED.
+ *
+ * Clean implementation for Lattice; spec: docs/visual-editor-spec.md.
+ */
+import { Fragment, type Node as PmNode } from "@tiptap/pm/model";
+import { Transform } from "@tiptap/pm/transform";
+import fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import { engineSchema } from "./engine-schema";
+import { openMarkdown, semanticKey, serializeMarkdown, type OpenedMarkdown } from "./markdown-document";
+import { applyEdit, emphasisRunsCollide, edit, FORMATS, markdownFile, TYPED, WIDTH, type Edit } from "./roundtrip-random-cases";
+
+const schema = engineSchema();
+const RUNS = Number(process.env.LATTICE_ROUNDTRIP_RUNS ?? 0);
+const SEED = Number(process.env.LATTICE_ROUNDTRIP_SEED ?? 1);
+
+function open(text: string): OpenedMarkdown {
+  const opened = openMarkdown(text, schema);
+  if ("unavailable" in opened) throw new Error(`unavailable (${opened.unavailable}): ${JSON.stringify(text)}`);
+  return opened;
+}
+
+/** The containers a generated file holds blocks in: the opening tag, the body, the closing tag. */
+const CONTAINER = /^(<details>\n<summary>More<\/summary>|<Callout type="note">)\n\n([\s\S]*)\n\n(<\/details>|<\/Callout>)$/;
+
+/** The text of a block apart from its tables, at the odd places. */
+const tables = (text: string) => text.split(/((?:^[ \t>]*\|.*(?:\n|$))+)/m);
+
+/**
+ * Every block the edit left alone has its own bytes at its own place in the
+ * saved file, inside a container too.
+ */
+function untouched(file: string, saved: string, top: number, path: readonly number[], change: Edit, edited: PmNode, context: string) {
+  const before = open(file).baseline.entries;
+  const after = open(saved).baseline.entries;
+  const shift = change.kind === "drop" ? -1 : 0;
+  expect(after.length, context).toBe(before.length + shift);
+  const isList = (index: number) => Boolean(edited.maybeChild(index)?.type.name.endsWith("List"));
+  // Deleting what stood between a list and another, or a block indented as if to
+  // continue it, makes them neighbours: the two are written again, with another
+  // marker or indent, so they still read apart.
+  const joined = change.kind === "drop" && isList(top - 1) && (isList(top) || before[top + 1]?.source.startsWith(" "));
+  /** The spaces a block is indented by as a whole. */
+  const indentOf = (entry: (typeof before)[number]) => /[^\n]*$/.exec(entry.gapBefore)![0].length + /^ */.exec(entry.source)![0].length;
+  const dedent = (text: string, by: number) => text.replace(new RegExp(`^ {0,${by}}`, "gm"), "");
+  // A list indented as a whole may be written flush when typed in, and a fence
+  // indented under it then has to follow, or it would move into the last item.
+  const flushed = change.kind !== "drop" && isList(top) && indentOf(after[top]!) < indentOf(before[top]!);
+
+  before.forEach((entry, index) => {
+    if (index === top) return;
+    const now = after[index < top ? index : index + shift]!;
+    const seam = joined && Math.abs(index - top) === 1;
+    const follows = index === top + 1;
+    const by = seam || (flushed && follows && /^ *(```|~~~)/.test(entry.source)) ? indentOf(entry) : 0;
+    // A rewritten list takes another marker, and blank lines around it.
+    const compared = (text: string) => (
+      seam ? text.replace(/\n+/g, "\n").replace(/^([ \t>]*)(?:[-*+]|\d+[.)]) /gm, "$1• ") : text
+    );
+    // As the file had it, or flush where the indent may go.
+    expect([compared(entry.source), compared(dedent(entry.source, by))], context).toContain(compared(now.source));
+    // Only the number of blank lines where a block was deleted may change.
+    const gap = (text: string) => (change.kind === "drop" && follows ? text.replace(/\n/g, "") : text);
+    expect([gap(entry.gapBefore), gap(dedent(entry.gapBefore, by))], context).toContain(gap(now.gapBefore));
+  });
+  if (change.kind === "drop") return;
+
+  const was = before[top]!.source;
+  const is = after[top]!.source;
+  const container = CONTAINER.exec(was);
+  if (container && path.length) {
+    const now = CONTAINER.exec(is);
+    expect(now && [now[1], now[3]], context).toEqual([container[1], container[3]]);
+    // The inner document's edit is the rest of the path.
+    const inner = open(`${now![2]!}\n`).doc;
+    untouched(`${container[2]!}\n`, `${now![2]!}\n`, path[0]!, path.slice(1), change, inner, context);
+    return;
+  }
+  // Typing a word changes nothing else, inside its own block too. A table that
+  // is typed in takes Lattice's own spacing (spec §11.14).
+  if (change.kind !== "word") return;
+  const parts = tables(is);
+  const typed = parts.findIndex((part, index) => index % 2 === 1 && part.includes(TYPED));
+  // A space left on a blank code line is not a change.
+  const by = indentOf(before[top]!);
+  const compared = (text: string) => tables(text).filter((_, index) => index !== typed).join("").replace(TYPED, "").replace(/ +$/gm, "");
+  expect([compared(was), compared(dedent(was, by))], context).toContain(compared(is));
+  const gap = before[top]!.gapBefore;
+  expect([gap, dedent(gap, by)], context).toContain(after[top]!.gapBefore);
+}
+
+function check(file: string, change: Edit) {
+  const { doc, baseline } = open(file);
+  const edited = applyEdit(doc, change);
+  // A case with no edit to make, or one in the known gap, is not one of the runs.
+  fc.pre(edited !== null && !edited.doc.eq(doc) && !emphasisRunsCollide(edited.doc));
+  edited.doc.check();
+  const saved = serializeMarkdown(edited.doc, baseline).text;
+  const context = `\nfile:  ${JSON.stringify(file)}\nsaved: ${JSON.stringify(saved)}\n`;
+  expect(semanticKey(open(saved).doc.children), context).toBe(semanticKey(edited.doc.children));
+  if (file.includes("\r\n")) expect(saved.replace(/\r\n/g, ""), context).not.toContain("\n");
+  untouched(file, saved, edited.top, edited.path, change, edited.doc, context);
+  // A width is written where GitHub reads it.
+  if (change.kind === "width") expect(saved, context).toContain(`width="${WIDTH}"`);
+}
+
+/** What each character of a paragraph is formatted as. */
+function formatted(paragraph: PmNode): string[] {
+  const result: string[] = [];
+  paragraph.forEach((child) => {
+    const marks = child.marks.map((mark) => mark.type.name).filter((name) => name !== "latticeSource").sort();
+    for (const character of child.text ?? "") result.push(`${character} ${marks.join(" ")}`);
+  });
+  return result;
+}
+
+/**
+ * Letters of both scripts, the punctuation of both, a symbol and a space. An
+ * emoji outside the BMP is a known gap: the parser reads its halves as letters.
+ */
+const character = fc.constantFrom("a", "Z", "7", "好", "后", ".", ",", "!", "?", ":", ";", ")", "(", "\"", "'", "。", "，", "！", "？", "：", "（", "）", "「", "」", "…", "—", "✅", " ");
+const run = fc.record({
+  text: fc.array(character, { minLength: 1, maxLength: 4 }).map((characters) => characters.join("")),
+  formats: fc.subarray([...FORMATS]),
+});
+
+function checkFormats(runs: { text: string; formats: readonly string[] }[]) {
+  // A paragraph drops the space at its ends, so both ends are letters.
+  const all = [{ text: "x", formats: [] }, ...runs, { text: "y", formats: [] }];
+  const paragraph = schema.nodes.paragraph!.create(null, Fragment.from(all.map(({ text, formats }) => (
+    schema.text(text, formats.map((name) => schema.marks[name]!.create()))
+  ))));
+  const { doc, baseline } = open("x\n");
+  fc.pre(!emphasisRunsCollide(doc.copy(Fragment.from(paragraph))));
+  const saved = serializeMarkdown(doc.copy(Fragment.from(paragraph)), baseline).text;
+  const reopened = open(saved).doc;
+  expect(reopened.childCount, saved).toBe(1);
+  expect(formatted(reopened.child(0)), `saved: ${JSON.stringify(saved)}`).toEqual(formatted(paragraph));
+}
+
+describe("saving and reopening random documents", () => {
+  it("keeps what the editor showed and the untouched bytes", () => {
+    fc.assert(fc.property(markdownFile, edit, check), { seed: SEED, numRuns: RUNS || 2000 });
+  }, RUNS ? 3_600_000 : 90_000);
+
+  it("keeps bold, italic and strikethrough beside any punctuation", () => {
+    fc.assert(fc.property(fc.array(run, { minLength: 1, maxLength: 3 }), checkFormats), { seed: SEED, numRuns: RUNS || 1500 });
+  }, RUNS ? 3_600_000 : 60_000);
+});
+
+// The shortest cases the searches above found, kept whatever the seed.
+describe("cases the random documents found", () => {
+  const strike = (text: string) => schema.text(text, [schema.marks.strike!.create()]);
+  const formula = (tex: string) => schema.nodes.latticeMath!.create({ tex });
+
+  it.each([
+    ["Chinese punctuation before a letter", [strike("好。"), schema.text("后")], "~~好。~~&#x540E;\n"],
+    ["English punctuation before a letter", [strike("done."), schema.text("next")], "~~done.~~&#x6E;ext\n"],
+    ["punctuation on both sides", [schema.text("前"), strike("（甲）"), schema.text("后")], "&#x524D;~~（甲）~~&#x540E;\n"],
+    ["a space alone between formulas", [formula("x"), strike(" "), formula("y")], "$x$~~&#x20;~~$y$\n"],
+    ["punctuation on the left only", [schema.text("x"), strike("（a"), schema.text("ay")], "&#x78;~~（a~~ay\n"],
+    ["a Han character outside the BMP after", [strike("好。"), schema.text("𠮷")], "~~好。~~&#x20BB7;\n"],
+    ["a Han character outside the BMP before", [schema.text("𠮷"), strike("（甲）")], "&#x20BB7;~~（甲）~~\n"],
+  ])("keeps strikethrough: %s", (_name, content, written) => {
+    const { doc, baseline } = open("x\n");
+    const edited = doc.copy(Fragment.from(schema.nodes.paragraph!.create(null, content)));
+    const saved = serializeMarkdown(edited, baseline).text;
+    expect(saved).toBe(written);
+    expect(semanticKey(open(saved).doc.children)).toBe(semanticKey(edited.children));
+    expect(formatted(open(saved).doc.child(0))).toEqual(formatted(edited.child(0)));
+  });
+
+  it.each([
+    ["after", "好。后 ==重点== [[页]]\n", 1, 3, "~~好。~~&#x540E; ==重点== [[页]]\n"],
+    ["before", "==重点== [[页]] 前（甲）\n", 7, 10, "==重点== [[页]] &#x524D;~~（甲）~~\n"],
+  ])("keeps the highlight and wiki link beside the reference written %s a struck run", (_side, file, from, to, written) => {
+    const { doc, baseline } = open(file);
+    const edited = new Transform(doc).addMark(from, to, schema.marks.strike!.create()).doc;
+    const saved = serializeMarkdown(edited, baseline).text;
+    expect(saved).toBe(written);
+    expect(semanticKey(open(saved).doc.children)).toBe(semanticKey(edited.children));
+  });
+
+  it.each(["==&#x20;==\n", "==&#x20;a==\n"])("reads no highlight where a referenced space touches the delimiter: %j", (file) => {
+    expect(open(file).doc.child(0).textContent).toBe(file.trim().replace("&#x20;", " "));
+  });
+
+  it("rejects a save that drops the next block's indent", () => {
+    const edited = open("a7\n\n## b\n").doc;
+    expect(() => untouched("a\n\n  ## b\n", "a7\n\n## b\n", 0, [], { kind: "digit", at: 0, pick: 0 }, edited, "")).toThrow();
+  });
+
+  it("rejects a save that flushes a fence no list is written flush above", () => {
+    const edited = open("```\na7\n```\n\n```\nb\n```\n").doc;
+    expect(() => untouched("  ```\na\n  ```\n\n  ```\nb\n  ```\n", "```\na7\n```\n\n```\nb\n```\n", 0, [], { kind: "digit", at: 0, pick: 0 }, edited, "")).toThrow();
+  });
+
+  it.each([
+    ["a blank line before the closing tag", "![p](x.png)\n\n</details>"],
+    ["the closing tag on the next line", "![p](x.png)\n</details>"],
+  ])("keeps a details block whose only picture is resized, with %s", (_name, tail) => {
+    const file = `<details>\n<summary>More</summary>\n\n${tail}\n`;
+    const { doc, baseline } = open(file);
+    const resized = applyEdit(doc, { kind: "width", at: 0, pick: 0 })!.doc;
+    const saved = serializeMarkdown(resized, baseline).text;
+    expect(saved).toBe(file.replace("![p](x.png)", '<img src="x.png" alt="p" width="120" />'));
+    expect(semanticKey(open(saved).doc.children)).toBe(semanticKey(resized.children));
+  });
+});
