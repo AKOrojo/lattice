@@ -1,0 +1,70 @@
+{
+  "version": "0.42.1",
+  "date": "2026-12-31",
+  "highlights": [
+    {
+      "title": {
+        "en": "Turn off completions while typing",
+        "zh": "打字时可以不弹补全"
+      },
+      "body": {
+        "en": "If the LaTeX list that opens by itself gets in your way, turn off Show LaTeX completions while typing in Settings. Ctrl+Space still opens it when you ask. (#2223)",
+        "zh": "如果自动弹出的 LaTeX 补全列表打扰到你，可以在设置里关掉“输入时显示 LaTeX 补全”。需要时按 Ctrl+Space 仍能打开。(#2223)"
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "en": "Line breaks. Typing \\\\ no longer leaves the command list open, so Enter breaks the line. (#2216)",
+      "zh": "换行。输入 \\\\ 不再让命令列表一直开着，回车就能换行。(#2216)"
+    },
+    {
+      "en": "Inline math in Visual view stays clear of the words before it. (#2219)",
+      "zh": "可视视图里的行内公式不再压到前面的文字。(#2219)"
+    },
+    {
+      "en": "The marked PDF keeps maths, figures and citations marked after you remove a package, and now says so when some changes could not be marked. It also stays quick to build after an edit stops its last build. (#2220, #2224, #2225)",
+      "zh": "删掉宏包后，标注 PDF 仍能标出公式、图和引用；有些改动标不上时会说明。编辑打断上一次编译后，它依然编得很快。(#2220, #2224, #2225)"
+    },
+    {
+      "en": "Confirmation buttons say what they do, such as restore, delete or upload, and Chinese uses one name each for compiling, the agent, the submission checklist and accounts. (#2228)",
+      "zh": "确认按钮写明要做什么，比如恢复、删除、上传；中文里编译、AI 助手、投稿清单和账号各用一个名称。(#2228)"
+    },
+    {
+      "en": "The .bib list fits its panel, long titles are shortened, and citation keys line up. (#2229, #2231)",
+      "zh": ".bib 列表的宽度随面板，长标题会截断，引用键对齐。(#2229, #2231)"
+    },
+    {
+      "en": "Pasting a figure that brings preamble lines. The Mac app now adds them too. Lattice shows any setting lines and asks before adding them, and Cancel cancels the whole paste. On Windows and Linux, a figure changed on disk also shows the setting lines you are missing. (#2230, #2232, #2239, #2245)",
+      "zh": "粘贴带导言行的图。Mac 版现在也会把这些行加进导言区。有设置行时先列出来问你，取消会取消整个粘贴。在 Windows 和 Linux 上，图在磁盘上改了以后还会列出缺的设置行。(#2230, #2232, #2239, #2245)"
+    },
+    {
+      "en": "Editing indented Markdown keeps its shape. Code blocks keep their indentation, and a list indented at the start of a file keeps its nesting. Thanks to @qianruiy for the code block fix. (#2234, #2250, #2252)",
+      "zh": "改缩进的 Markdown 不会走样。代码块保留缩进，文件开头缩进的列表保留层级。代码块的修复感谢 @qianruiy。(#2234, #2250, #2252)"
+    },
+    {
+      "en": "Undo in Markdown keeps your selected block, so the next shortcut acts on the block you meant. Thanks to @qianruiy. (#2235)",
+      "zh": "在 Markdown 里撤销后，选中的块还在原处，下一个快捷键作用在你要的那一块上。感谢 @qianruiy。(#2235)"
+    },
+    {
+      "en": "Checklists keep nested rows and your selection when you move, delete or paste rows. Thanks to @qianruiy. (#2237)",
+      "zh": "清单里移动、删除或粘贴行时，嵌套的行和选区保持不变。感谢 @qianruiy。(#2237)"
+    },
+    {
+      "en": "Python parameter help stays on the right call when strings or comments hold brackets or commas. Thanks to @qianruiy. (#2236)",
+      "zh": "Python 的参数提示：字符串或注释里有括号、逗号时，仍停在正确的调用上。感谢 @qianruiy。(#2236)"
+    },
+    {
+      "en": "Smallest text in Chinese is now 12px. (#2243)",
+      "zh": "中文界面里最小的文字现在是 12px。(#2243)"
+    },
+    {
+      "en": "Project files are never run in place of TeX, on Windows. If a project contains a program named like a TeX tool, Lattice stops the build, export or review and names the file. (#2215, #2226, #2238)",
+      "zh": "Windows 上不会用项目里的文件冒充 TeX。项目里有和 TeX 工具同名的程序时，Lattice 会停止编译、导出或审阅，并指出是哪个文件。(#2215, #2226, #2238)"
+    },
+    {
+      "en": "Agent panel update. Selecting replies with formulas is now handled by the agent runtime, and an installed Pi runtime asks to be installed again because of a security update. (#2222)",
+      "zh": "Agent 面板更新。选中带公式的回复现在由 Agent 运行时处理；因为安全更新，已安装的 Pi 运行时会提示重新安装。(#2222)"
+    }
+  ]
+}
