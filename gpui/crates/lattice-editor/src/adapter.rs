@@ -42,6 +42,7 @@ use lattice_ui::ActiveLattice as _;
 
 mod bands;
 mod caret_card;
+mod completion_menu;
 mod current_line;
 mod gutter_column;
 mod overlay;
@@ -56,7 +57,7 @@ use pointer::Hover;
 
 use crate::{
     blocks::{BlockSide, BlockWidget},
-    completion::{CompletionSource, Offered, Provider, Sources},
+    completion::{Offered, Provider, Sources},
     decorations::{self, Highlight, Mark},
     draft::DraftGate,
     folds::{FoldRange, FoldSource},
@@ -120,6 +121,8 @@ pub struct LatticeEditor {
     caret_card: caret_card::CaretCardState,
     sources: Sources,
     offered: Offered,
+    /// Completion lists open only when asked for (the provider's flag).
+    asked_only: Rc<Cell<bool>>,
     cursors: Vec<AnchoredCursor>,
     inline: BTreeMap<&'static str, Vec<AnchoredInline>>,
     next_inlay: usize,
@@ -161,6 +164,7 @@ impl LatticeEditor {
         });
         let sources: Sources = Rc::default();
         let offered: Offered = Rc::default();
+        let asked_only: Rc<Cell<bool>> = Rc::default();
         editor.update(cx, |zed, _| {
             zed.set_completion_provider(Some(Rc::new(Provider {
                 sources: sources.clone(),
@@ -168,6 +172,7 @@ impl LatticeEditor {
                 offered: offered.clone(),
                 late: Rc::default(),
                 selected: Rc::default(),
+                asked_only: asked_only.clone(),
             })));
         });
         let subscriptions = vec![
@@ -215,6 +220,7 @@ impl LatticeEditor {
             caret_card: Default::default(),
             sources,
             offered,
+            asked_only,
             cursors: Vec::new(),
             inline: BTreeMap::new(),
             next_inlay: 0,
@@ -633,17 +639,6 @@ impl LatticeEditor {
         self.set_bands(layer, Vec::new(), cx);
         self.set_gutter_marks(layer, Vec::new(), cx);
         self.set_blocks(layer, Vec::new(), cx);
-    }
-
-    // ---- completion sources ------------------------------------------------
-
-    pub fn add_completion_source(&mut self, source: Rc<dyn CompletionSource>) {
-        self.sources.borrow_mut().push(source);
-    }
-
-    /// The labels the completion menu was last given, in order.
-    pub fn offered_completions(&self) -> Vec<SharedString> {
-        self.offered.borrow().clone()
     }
 
     // ---- remote cursors ----------------------------------------------------
