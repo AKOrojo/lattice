@@ -6,6 +6,7 @@
 //! on a linked Overleaf project, or a running compile repair, shows it as it is.
 
 use gpui::{Context, Entity};
+use lattice_editor::write::{self, ReadOnly};
 
 use super::Shell;
 use crate::editor_panel::EditorPanel;
@@ -16,17 +17,30 @@ impl Shell {
     /// compile repair runs, nor where the Overleaf link keeps it read-only.
     pub(super) fn show_editable(&mut self, cx: &mut Context<Self>) {
         let repairing = self.build_panel.read(cx).repair_busy();
+        if let Some(root) = self.root(cx) {
+            let read_only = if repairing {
+                ReadOnly::All
+            } else {
+                self.overleaf.read(cx).read_only(&root)
+            };
+            write::set_read_only(root, read_only, cx);
+        }
         for editor in self.open_editors() {
             let panel = editor.read(cx);
-            let editable = !repairing && self.overleaf.read(cx).may_edit(panel.relative());
+            // A file from outside the project is only ever read.
+            let editable = panel.origin().is_none()
+                && !repairing
+                && self.overleaf.read(cx).may_edit(panel.relative());
             // A drafted file stays locked; the gate learns whether it may
             // still be written.
             let drafting = panel.drafting(cx);
             let gate = panel.lattice_editor().read(cx).draft().cloned();
             let zed = panel.editor().clone();
             let document = panel.structured().or(panel.markdown_document()).cloned();
+            let buffer = panel.buffer_id();
             // A Markdown page locks itself during a draft and stays writable.
             let page_drafts = panel.markdown_document().is_some();
+            write::set_held(buffer, !editable, cx);
             let changed = zed.update(cx, |zed, cx| {
                 let changed = !drafting && zed.read_only(cx) == editable;
                 if changed {

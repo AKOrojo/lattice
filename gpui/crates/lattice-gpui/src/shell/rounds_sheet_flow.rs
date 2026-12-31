@@ -7,8 +7,9 @@
 //! (lattice-core's `apply_annotation_restore`), then the project brought up
 //! to date as after any restore.
 
-use crate::editor_panel::draft_session::waits_for_draft;
+use crate::leave::permit_files_or_say;
 use gpui::{AnyElement, AppContext as _, Context, Entity, IntoElement as _, Subscription, Window};
+use lattice_editor::write::disk;
 use lattice_i18n::t;
 
 use super::{
@@ -117,12 +118,10 @@ impl Shell {
         let Some(root) = self.root(cx) else {
             return;
         };
-        if waits_for_draft(
-            |drafted| files.iter().any(|(file, _)| drafted == root.join(file)),
-            cx,
-        ) {
+        let written: Vec<_> = files.iter().map(|(file, _)| root.join(file)).collect();
+        let Some(permit) = permit_files_or_say(&root, written, cx) else {
             return;
-        }
+        };
         let saved = self.save_editors(cx);
         cx.spawn_in(window, async move |this, cx| {
             if !saved.await {
@@ -136,9 +135,7 @@ impl Shell {
             }
             let written = cx
                 .background_executor()
-                .spawn(async move {
-                    lattice_core::project::apply_annotation_restore(&root, &label, files)
-                })
+                .spawn(async move { disk::apply_annotation_restore(&permit, &root, &label, files) })
                 .await;
             this.update_in(cx, |this, window, cx| match written {
                 Ok(_) => {

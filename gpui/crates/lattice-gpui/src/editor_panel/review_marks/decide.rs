@@ -7,6 +7,7 @@
 //! hands the key to the editor otherwise. A rejection is kept by the store
 //! (`store/undo.rs`), since it can outlive the editor that made it.
 
+use lattice_editor::write;
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{Context, Div, Focusable as _, InteractiveElement as _, Window};
@@ -70,6 +71,9 @@ impl EditorPanel {
         if !store::same_content(&self.relative, expected, &now) {
             return false;
         }
+        let Some(pass) = self.pass(cx) else {
+            return false;
+        };
         let root = self.project_root(cx);
         store::store(cx).update(cx, |store, _| {
             store.decided(&root, &self.relative, &now, next)
@@ -83,9 +87,10 @@ impl EditorPanel {
         }
         let edits = diff::edits_between(&now, next);
         self.buffer.update(cx, |buffer, cx| {
-            buffer.edit(
+            write::buffer::edit(
+                &pass,
+                buffer,
                 edits.into_iter().map(|edit| (edit.range, edit.insert)),
-                None,
                 cx,
             );
         });
@@ -172,7 +177,7 @@ impl EditorPanel {
         let mut own = false;
         let mut closed = Vec::new();
         let decisions = store.read(cx).rejections(&root, &paths);
-        if store::drafted(&root, &decisions, cx) {
+        if store::decisions_permit(&root, &decisions, cx).is_none() {
             return;
         }
         for decision in decisions {
@@ -292,9 +297,6 @@ impl EditorPanel {
     /// Reject every change in the source: the text goes back to the base, one
     /// step of the editor's history.
     pub(crate) fn review_reject_all(&mut self, cx: &mut Context<Self>) {
-        if self.drafting(cx) {
-            return;
-        }
         let Some(base) = self.review_marks.base.clone() else {
             return;
         };
@@ -393,7 +395,7 @@ impl EditorPanel {
             return None;
         }
         // Before the rejection is dropped, so ⌘Z still has it after the draft.
-        if store::drafted(&root, &decisions, cx) {
+        if store::decisions_permit(&root, &decisions, cx).is_none() {
             return Some(true);
         }
         rejection.made.borrow_mut().undone = true;

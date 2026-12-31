@@ -35,6 +35,7 @@
 //! page itself writes, a closed spreadsheet the range tools changed
 //! (`write_project_file`, refused for anything but a `.lattice-sheet`).
 
+use lattice_editor::write::{Permit, disk, permit_copy};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -199,15 +200,21 @@ pub fn invoke(
         // An Agent visual's HTML, which the panel cannot download itself
         // (WebKit cancels a frame's download), where the writer chose.
         "save_agent_visual" => {
+            // The save is the writer's command, so the place they chose can
+            // be refused.
             let request = binary_save(
                 payload,
                 "x-html-destination",
                 "Choose where to save the visual.",
                 "The visual was not sent as binary data.",
-            );
+            )
+            .and_then(|(path, bytes)| {
+                let permit = permit_copy(&path, cx).map_err(|refusal| refusal.message())?;
+                Ok((permit, path, bytes))
+            });
             cx.background_spawn(async move {
-                let (path, bytes) = request?;
-                lattice_core::export::save(&path, &bytes, &lattice_core::export::HTML)
+                let (permit, path, bytes) = request?;
+                disk::save_export(&permit, &path, &bytes, &lattice_core::export::HTML)
                     .map(Value::String)
             })
         }
@@ -363,7 +370,7 @@ fn project_command(root: &Path, command: &str, args: &Value) -> Result<Value, St
                     );
                 }
             };
-            json(papers::remove_reference(&root, &key, mode)?)
+            json(disk::remove_reference(&Permit::agent(), &root, &key, mode)?)
         }
         "read_project_file" => {
             let root = maybe_pinned(root, args, "the file could be read")?;
@@ -394,7 +401,8 @@ fn project_command(root: &Path, command: &str, args: &Value) -> Result<Value, St
                 .get("settled")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            json(project::save_annotation_round(
+            json(disk::save_annotation_round(
+                &Permit::agent(),
                 &root,
                 round_number(args)?,
                 files,
@@ -413,7 +421,8 @@ fn project_command(root: &Path, command: &str, args: &Value) -> Result<Value, St
                 ));
             }
             let content = text(args, "content").unwrap_or_default();
-            json(project::apply_editor_transaction(
+            json(disk::apply_editor_transaction(
+                &Permit::agent(),
                 &root,
                 path,
                 content,

@@ -89,6 +89,10 @@ impl Island {
     }
 
     /// Take what the built webview's frames print.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a temporary file of the app's own"
+    )]
     pub(super) fn take_prints(&mut self, webview: &WebView, cx: &mut Context<Self>) {
         let (Some(print), Some(outcomes)) = (self.saves.print.clone(), self.saves.sender.clone())
         else {
@@ -160,6 +164,10 @@ fn downloads() -> PathBuf {
 /// Copy `from` to `to`, or beside it under a numbered name, as WebKit's
 /// downloads are named, never over a file already there.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a download, under a name not taken"
+)]
 fn move_new(from: &Path, to: &Path) -> std::io::Result<PathBuf> {
     let bytes = std::fs::read(from)?;
     let stem = to.file_stem().unwrap_or_default().to_string_lossy();

@@ -13,6 +13,7 @@ use lattice_core::{
     latex,
     project::{self, ManifestSettings},
 };
+use lattice_editor::write::buffer::multibuffer_edit;
 use lattice_i18n::t;
 use lattice_ui::components::ToastLevel;
 
@@ -238,9 +239,9 @@ impl Shell {
         let Some(editor) = self.open_path(path, Some(line), window, cx) else {
             return;
         };
-        if editor.read(cx).drafting(cx) {
+        let Some(pass) = editor.read(cx).pass(cx) else {
             return;
-        }
+        };
         let zed = editor.read(cx).editor().clone();
         let text = zed.read(cx).text(cx);
         if let Some(range) = diagnostics::replace_token_on_line(&text, line, token) {
@@ -248,7 +249,7 @@ impl Shell {
             zed.update(cx, |zed, cx| {
                 zed.buffer().update(cx, |buffer, cx| {
                     let range = MultiBufferOffset(range.start)..MultiBufferOffset(range.end);
-                    buffer.edit([(range, replacement.as_str())], None, cx);
+                    multibuffer_edit(&pass, buffer, [(range, replacement.as_str())], cx);
                 });
             });
         }

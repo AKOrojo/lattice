@@ -23,6 +23,7 @@
 //! says what happened, with the error's details to copy and the report to
 //! file ([`announce_previous_crash`]).
 
+use lattice_editor::write::{Permit, disk};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -102,6 +103,7 @@ pub fn install(state: Option<PathBuf>) {
     }));
 }
 
+#[allow(clippy::disallowed_methods, reason = "the app's crash note")]
 fn on_panic(detail: &str) {
     log::error!(target: "lattice::panic", "{detail}");
     let Some(places) = PLACES.get() else {
@@ -135,6 +137,7 @@ fn on_panic(detail: &str) {
 
 /// The panic as one entry of the app's log file, written now: the log's own
 /// queue flushes on a background task the crash may not wait for.
+#[allow(clippy::disallowed_methods, reason = "the app's crash note")]
 fn write_log_line(state: &Path, timestamp: &str, detail: &str) {
     use std::io::Write as _;
     let entry = app_log::Entry {
@@ -183,7 +186,8 @@ fn save_open_edits(deadline: Instant) -> (Vec<String>, Vec<String>) {
         }
         let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (edit.text)()));
         let written = text.ok().filter(|text| *text != edit.base).map(|text| {
-            lattice_core::project::apply_editor_transaction(
+            disk::apply_editor_transaction(
+                &Permit::kept(),
                 &edit.root,
                 edit.relative.clone(),
                 text,
@@ -296,6 +300,7 @@ pub fn forget(editor: EntityId) {
 }
 
 /// The note a crash left in `state`, taken so it is told once.
+#[allow(clippy::disallowed_methods, reason = "the app's crash note")]
 pub fn take_note(state: &Path) -> Option<CrashNote> {
     let path = state.join(NOTE_FILE);
     let text = std::fs::read_to_string(&path).ok()?;
