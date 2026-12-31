@@ -64,6 +64,55 @@ describe("an indented list at the start of a file", () => {
     expect(serializeMarkdown(next, baseline).text).toBe(`${above}  - Titles\n    ---\n  - b\n`);
   });
 
+  // Bounded check: a list shown as source keeps its lines when it, the paragraph above it, or both change before a save.
+  const sourceCases = ["", " ", "  ", "   "].flatMap((indent) => ["-", "1."].flatMap(
+    (marker) => ["the paragraph above", "the list", "both"].map((edited) => ({ indent: indent.length, marker, edited })),
+  ));
+
+  it.each(sourceCases)("keeps the lines of a list shown as source: indent $indent, marker $marker, editing $edited", ({ indent, marker, edited }) => {
+    const lead = " ".repeat(indent);
+    const written = (above: string, title: string) =>
+      `${above}\n\n${lead}${marker} ${title}\n${lead}${" ".repeat(marker.length + 1)}---\n${lead}${marker} b\n`;
+    const { doc, baseline } = open(written("Intro", "Title"));
+    expect(doc.lastChild!.type.name).toBe("latticeRawBlock");
+    let next = doc;
+    const type = (after: string) => {
+      let end = -1;
+      next.descendants((node, pos) => {
+        if (end < 0 && node.isText && node.text!.includes(after)) end = pos + node.text!.indexOf(after) + after.length;
+        return end < 0;
+      });
+      next = next.replace(end, end, new Slice(Fragment.from(schema.text("s")), 0, 0));
+    };
+    if (edited !== "the list") type("Intro");
+    if (edited !== "the paragraph above") type("Title");
+    const saved = serializeMarkdown(next, baseline);
+    expect(saved.text).toBe(written(edited === "the list" ? "Intro" : "Intros", edited === "the paragraph above" ? "Title" : "Titles"));
+    expect(semanticKey(open(saved.text).doc.children)).toBe(semanticKey(next.children));
+  });
+
+  // Bounded check: the indent typed in a source block stays when the edit leaves a plain list (R-ELIG-5).
+  const table = "| a    | b |\n| ---- | - |\n| 1    | 2 |\n\n";
+  const plainCases = [" ", "  ", "   "].flatMap((indent) => ["-", "1."].flatMap(
+    (marker) => ["", table].map((above) => ({ indent: indent.length, marker, above })),
+  ));
+
+  it.each(plainCases)("keeps siblings when a source list becomes a plain one: indent $indent, marker $marker, after $above", ({ indent, marker, above }) => {
+    const lead = " ".repeat(indent);
+    const underline = `\n${lead}${" ".repeat(marker.length + 1)}---`;
+    const { doc, baseline } = open(`${above}${lead}${marker} Title${underline}\n${lead}${marker} b\n`);
+    let from = -1;
+    doc.descendants((node, pos) => {
+      if (from < 0 && node.isText && node.text!.includes(underline)) from = pos + node.text!.indexOf(underline);
+      return from < 0;
+    });
+    const next = doc.replace(from, from + underline.length, Slice.empty);
+    const expected = `${above}${lead}${marker} Title\n${lead}${marker} b\n`;
+    const saved = serializeMarkdown(next, baseline);
+    expect(saved.text).toBe(expected);
+    expect(serializeMarkdown(next, saved.baseline).text).toBe(expected);
+  });
+
   // Bounded check: every indent CommonMark allows before a list, with each kind of thing an item can hold.
   const holds = { nothing: [], "a nested item": ["- b"], "a second paragraph": ["", "b"], "a code block": ["```", "b", "```"] };
   const cases = ["", " ", "  ", "   "].flatMap((indent) => ["-", "1."].flatMap((marker) => Object.entries(holds).flatMap(
