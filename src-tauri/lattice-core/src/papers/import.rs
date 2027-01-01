@@ -24,9 +24,7 @@ use super::citation::{
 };
 use super::citation_report::{CitationReport, Sources};
 use super::github_citation::{self, RepositoryCitation};
-use super::ids::{
-    arxiv_base_id, explicit_arxiv_id, parse_arxiv_id, same_arxiv_work, validate_arxiv_id,
-};
+use super::ids::{arxiv_base_id, explicit_arxiv_id, parse_arxiv_id, validate_arxiv_id};
 use super::is_web_url;
 use super::page_reading::{Bibcite, Reading};
 use super::reference_search;
@@ -34,7 +32,7 @@ use super::sources::Source;
 use super::web_bundle::{Had, Web};
 use super::web_citation::{
     alphaxiv_bibtex, complete_by_address, merge_supplied_bibtex, resolve_web_citation,
-    PageCitation, WebCitation,
+    unidentified_at_address, PageCitation, WebCitation,
 };
 use super::web_update::add_web_page;
 use crate::papers::ImportResult;
@@ -48,6 +46,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 use uuid::Uuid;
 
+mod existing_arxiv;
+use existing_arxiv::import_existing_arxiv_citation;
 mod held;
 pub use held::HeldEntry;
 mod notes;
@@ -285,9 +285,10 @@ fn import(
     // fetched (no HTML rendering, network trouble) is still a full citation,
     // and failing the import after bibcite already resolved the entry threw
     // the user's citation away over a download problem.
-    let merged =
-        commit_merged(root, &bibliography, history, &|before| resolution.merge(root, before))
-            .inspect_err(|_| *held = held::refused(&bibliography_path, resolution.bibtex()))?;
+    let merged = commit_merged(root, &bibliography, history, &|before| {
+        resolution.merge(root, before, query)
+    })
+    .inspect_err(|_| *held = held::refused(&bibliography_path, resolution.bibtex()))?;
     let citation_key = merged.key;
     let citation_output = resolution.report(&citation_key, merged.existed);
     // Whether the work was already cited, asked of the bibliography rather
@@ -399,64 +400,6 @@ fn serves_pdf_link(query: &str) -> bool {
         && super::convert::serves_pdf(query)
 }
 
-/// An explicit arXiv import can be joined to an existing citation without
-/// asking bibcite to resolve it again. Match only the bibliography's recorded
-/// arXiv identity: titles are intentionally excluded because this path must
-/// never guess that two works are the same.
-fn existing_explicit_arxiv_citation(
-    bibliography: &str, query: &str,
-) -> Option<(String, String, String)> {
-    let requested = explicit_arxiv_id(query)?;
-    let base = arxiv_base_id(&requested);
-    project::parse_bibliography(bibliography)
-        .into_iter()
-        .find(|entry| entry.arxiv_id.as_deref().is_some_and(|cited| same_arxiv_work(cited, base)))
-        .map(|entry| (base.to_string(), entry.key, entry.title))
-}
-
-fn import_existing_arxiv_citation(
-    root: &Path, bibliography: &str, query: &str, full_text: FullText, progress: &dyn Fn(&str),
-    cancel: &AtomicBool,
-) -> Option<ImportResult> {
-    let (arxiv_id, citation_key, entry_title) =
-        existing_explicit_arxiv_citation(bibliography, query)?;
-    let citation_output = import_report(&citation_key, "arxiv", "already-present");
-    let note = entry_text(bibliography, &citation_key)
-        .map(|existing| already_cited(&citation_key, existing, existing, None, None));
-    let title = super::title_or_key(entry_title, &citation_key);
-    if full_text == FullText::Skip {
-        return Some(ImportResult {
-            arxiv_id,
-            citation_key: Some(citation_key),
-            citation_output,
-            already_imported: true,
-            cancelled: false,
-            note,
-            ..cancelled(&title)
-        });
-    }
-    // Ask for the canonical id so any complete bundle for another version is
-    // reusable. If the bundle is absent or incomplete, the normal fetch path
-    // repairs it without allowing bibcite to rewrite the existing entry.
-    let fetched = fetch_arxiv_bundle(root, &arxiv_id, progress, cancel);
-    if let Ok(fetched) = &fetched {
-        record_citation(root, &fetched.arxiv_id, &citation_key);
-    }
-    Some(ImportResult {
-        arxiv_id,
-        title,
-        paper_path: fetched.as_ref().map(|item| item.paper_path.clone()).unwrap_or_default(),
-        citation_key: Some(citation_key),
-        citation_output,
-        already_imported: true,
-        fetch_error: fetched.err(),
-        cancelled: cancel.load(Ordering::Acquire),
-        note,
-        report: None,
-        text_gap: None,
-    })
-}
-
 /// The text of the entry under `key` (any case).
 pub(super) fn entry_text<'a>(bibliography: &'a str, key: &str) -> Option<&'a str> {
     project::bibliography_entry_spans(bibliography)
@@ -513,14 +456,25 @@ enum Resolved {
 
 impl Resolved {
     /// The merged bibliography, the entry's key, and whether it already existed.
-    fn merge(&self, root: &Path, before: &str) -> Result<MergedText, String> {
+    /// `query` is what the writer asked to add.
+    fn merge(&self, root: &Path, before: &str, query: &str) -> Result<MergedText, String> {
         match self {
             Self::Supplied(reading) => merge_supplied_bibtex(root, before, &reading.bibtex),
             // A value found later for a page already cited completes its entry.
-            Self::Entry { raw, key, .. } => self
-                .page_sources()
-                .and_then(|_| complete_by_address(root, before, raw))
-                .map_or_else(|| merge_resolved_citation(before, raw, key), Ok),
+            Self::Entry { raw, key, .. } => {
+                let completed =
+                    self.page_sources().and_then(|_| complete_by_address(root, before, raw));
+                if let Some(completed) = completed {
+                    return Ok(completed);
+                }
+                let merged = merge_resolved_citation(before, raw, key)?;
+                // A publisher's link shares no identifier with the record of
+                // the DOI it names, so ask for the link before adding.
+                let held = (!merged.2 && self.page_sources().is_none() && is_web_url(query))
+                    .then(|| unidentified_at_address(root, before, query))
+                    .flatten();
+                Ok(held.map_or(merged, |key| (before.to_string(), key, true)))
+            }
         }
     }
 
@@ -658,7 +612,7 @@ fn resolve_uncached(query: &str, cancel: &AtomicBool) -> Result<Resolved, String
 fn add_citation(path: &Path, query: &str, cancel: &AtomicBool) -> Result<String, String> {
     let resolved = resolve_citation(query, cancel)?;
     let before = fs::read_to_string(path).map_err(err)?;
-    let (merged, key, exists) = resolved.merge(Path::new(""), &before)?;
+    let (merged, key, exists) = resolved.merge(Path::new(""), &before, query)?;
     fs::write(path, merged).map_err(err)?;
     Ok(resolved.report(&key, exists))
 }
