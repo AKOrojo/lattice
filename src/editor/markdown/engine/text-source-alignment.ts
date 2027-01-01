@@ -99,3 +99,124 @@ export function referenceSearch(source: string): (text: string, cursor: number, 
     return { from: offsets[0]!, to: offsets[text.length]!, offsets };
   };
 }
+
+/**
+ * For a text run and the source it was written as (backslash escapes and
+ * character references), the source offset of each position of the text;
+ * null when the two do not line up that way.
+ */
+export function escapedOffsets(text: string, source: string): number[] | null {
+  const offsets: number[] = [];
+  let at = 0;
+  for (let index = 0; index < text.length;) {
+    offsets.push(at);
+    const char = text[index]!;
+    const reference = source[at] === "&" ? referenceAt(source, at) : null;
+    if (reference && text.startsWith(reference.value, index)) {
+      // A reference stands for its characters; positions inside them have no source of their own.
+      for (let extra = 1; extra < reference.value.length; extra += 1) offsets.push(at);
+      index += reference.value.length;
+      at = reference.end;
+    } else if (source[at] === char) {
+      index += 1;
+      at += 1;
+    } else if (source[at] === "\\" && source[at + 1] === char) {
+      index += 1;
+      at += 2;
+    } else {
+      return null;
+    }
+  }
+  offsets.push(at);
+  return at === source.length ? offsets : null;
+}
+
+/**
+ * The source offset of each position of `text`, at the first place from
+ * `cursor` where its characters follow one another with nothing between them
+ * but what `skips` allows before the character at `index`; null when there is
+ * none. Each character takes the earliest source character that can spell it,
+ * which loses no match as long as whatever was passed over to reach a later one
+ * could be skipped too. Walked by hand: a pattern built from a whole text run
+ * is too large to compile past about 30,000 characters.
+ */
+function spacedOffsets(
+  text: string,
+  source: string,
+  cursor: number,
+  spells: (char: string, at: number) => boolean,
+  skips: (index: number, at: number) => boolean,
+): number[] | null {
+  const chars = Array.from(text);
+  next: for (let start = cursor; start < source.length; start += 1) {
+    if (!spells(chars[0]!, start)) continue;
+    const offsets: number[] = [];
+    let at = start;
+    let index = 0;
+    for (const char of chars) {
+      while (!spells(char, at)) {
+        if (!skips(index, at)) continue next;
+        at += 1;
+      }
+      for (let unit = 0; unit < char.length; unit += 1) offsets.push(at + unit);
+      at += char.length;
+      index += char.length;
+    }
+    while (skips(index, at)) at += 1;
+    offsets.push(at);
+    return offsets;
+  }
+  return null;
+}
+
+const SPACE = /\s/;
+
+/**
+ * For text whose spaces the source may write as a line break and indentation
+ * (a wrapped code span), the source offset of each position of the text,
+ * found from `cursor`; null when it is not there that way.
+ */
+export function wrappedOffsets(text: string, source: string, cursor: number): number[] | null {
+  return spacedOffsets(
+    text,
+    source,
+    cursor,
+    (char, at) => (char === " " ? SPACE.test(source[at] ?? "") : source.startsWith(char, at)),
+    (index, at) => text[index - 1] === " " && SPACE.test(source[at] ?? ""),
+  );
+}
+
+/** What can split a nested run's text in the source: emphasis, strikethrough and highlight delimiters. */
+const DELIMITER = /[*_~=]/;
+
+/**
+ * For text drawn as one run whose source splits it with delimiters
+ * (`**by Friday **noon** at the latest**` is bold holding a bold "noon", one
+ * bold run of text), the source offset of each position of the text, found from
+ * `cursor`; null when it is not there that way.
+ */
+export function delimitedOffsets(text: string, source: string, cursor: number): number[] | null {
+  return spacedOffsets(
+    text,
+    source,
+    cursor,
+    (char, at) => source.startsWith(char, at),
+    // Delimiters after the text belong to what follows it.
+    (index, at) => index < text.length && DELIMITER.test(source[at] ?? ""),
+  );
+}
+
+/** The character reference (`&amp;`, `&#35;`, `&#x1F600;`) starting at `at`, with what it stands for. */
+function referenceAt(source: string, at: number): { value: string; end: number } | null {
+  const match = /^&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));/.exec(source.slice(at, at + 40));
+  if (!match) return null;
+  const [whole, decimal, hex, name] = match;
+  let value: string | false;
+  if (name) {
+    value = decodeNamedCharacterReference(name);
+  } else {
+    const code = decimal ? Number(decimal) : Number.parseInt(hex!, 16);
+    value = code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "\uFFFD";
+  }
+  return value ? { value, end: at + whole.length } : null;
+}
