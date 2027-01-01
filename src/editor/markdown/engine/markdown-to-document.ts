@@ -32,6 +32,7 @@ import { spanColor } from "./inline-color";
 import { alignTextSource } from "./text-source-alignment";
 import { itemWithEmptyItems } from "./list-empty-items";
 import { authoredBlank, blankBetween, looseItem, spaced } from "./list-looseness";
+import { loneBox } from "./lone-box";
 import { end, sliceOf, start, Unmodelled, withoutPrefixes, type Positioned } from "./source-slices";
 import { inferPaperSpans, looksLikeLayoutMarker, readLayoutMarker, spansFit, type Span } from "./table-spans";
 
@@ -139,7 +140,8 @@ function blockToDocument(node: RootContent, context: Context): JSONContent {
     return block(node, context);
   } catch (error) {
     if (!(error instanceof Unmodelled)) throw error;
-    return rawBlock("unsupported", source);
+    // HTML never closed in a list runs into the line breaks under it, which are not the block's own.
+    return rawBlock("unsupported", source.replace(/\n+$/, ""));
   }
 }
 
@@ -412,19 +414,6 @@ function list(node: List, context: Context): JSONContent {
     },
     content,
   };
-}
-
-/**
- * The box of a task item with no text: `" "`, `"x"` or `"X"`, or null. GFM has no
- * spelling for one, since micromark reads a box with nothing after it, `- [ ]`,
- * as the text `[ ]`. The editor writes an emptied task item that way, and
- * GitHub reads `- [ ] ` as an empty box, so a box alone on the item's first
- * line, typed rather than escaped, is a task item with no text.
- */
-function loneBox(item: ListItem, context: Context): string | null {
-  const head = item.children[0];
-  if (item.checked != null || head?.type !== "paragraph") return null;
-  return /^\[([ \txX])\][ \t]*$/.exec(sliceOf(head, context))?.[1] ?? null;
 }
 
 function listItem(item: ListItem, context: Context): JSONContent {
