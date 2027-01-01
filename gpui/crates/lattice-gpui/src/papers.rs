@@ -60,6 +60,7 @@ mod candidates;
 pub mod citation_open;
 mod downloads;
 pub mod drag;
+mod event;
 mod field;
 mod inspector;
 pub(crate) use inspector::uses::{anchor_reasons, role_label};
@@ -79,6 +80,7 @@ mod view;
 mod web_refresh;
 pub mod zotero;
 
+pub use event::PapersEvent;
 use model::{Facts, Filter, Group, RecentImport, Sort, TextMatch, paper_key};
 
 /// How long typing pauses before the full-text pass runs (`usePaperTextSearch`).
@@ -93,57 +95,6 @@ const FETCHED_LINGER: Duration = Duration::from_millis(1100);
 /// The width of the list and inspector together from which a selected paper
 /// shows its inspector, and the list becomes a table (`INSPECTOR_MIN_WIDTH`).
 pub const WIDE: f32 = 860.;
-
-/// What the panel asks the shell to do.
-pub enum PapersEvent {
-    /// Open a reading file of the project (project-relative), at a line.
-    Open { path: String, line: Option<u32> },
-    /// Read a saved paper in its reader (its full text, else its overview).
-    Read(Box<PaperSummary>),
-    /// The pointer or the keyboard came to a readable paper's row: the
-    /// writer is likely to open it (`onLikelyPaper`).
-    Likely(Box<PaperSummary>),
-    /// Read the paper's PDF at the 1-based `page` (a citation card's Open
-    /// paper on a `\cite[p.~5]{key}`).
-    ReadAt { paper: Box<PaperSummary>, page: u32 },
-    /// Read a saved paper beside the document in front (Open to the side).
-    ReadBeside(Box<PaperSummary>),
-    /// Open Add papers, seeded with what the box holds.
-    AddPapers(String),
-    /// Search the literature for a title the library does not hold.
-    SearchLiterature(String),
-    /// Check the bibliography's references.
-    CheckReferences,
-    /// An import failed for want of the paper tools: offer their install.
-    MissingPaperTools(String),
-    /// Remove a paper's entry: the window saves what its editors hold
-    /// first, then hands it back to `remove_saved`.
-    Remove(Box<PaperSummary>),
-    /// The library was read again: a download, an import or a removal ends so.
-    Listed,
-    /// A removal may have rewritten the manuscript's files.
-    Removed,
-    /// Refresh entry rewrote the bibliography.
-    Rewritten,
-    /// Fetch a stored web page again: the window saves what its editors
-    /// hold first, then hands it back to `refetch_saved`.
-    Refetch(Box<PaperSummary>),
-    /// Cite the key at the caret: Add reference's "Insert cite at cursor
-    /// after saving", once its import has landed.
-    Cite(String),
-    /// Refresh entry for the cited key: the window saves what its editors
-    /// hold first, then hands it back to `refresh_saved`. The root is the
-    /// project the import added to: another project's entry is not touched.
-    RefreshEntry { root: PathBuf, key: String },
-    /// A title the box looked up, for Add reference to review: several works,
-    /// or one without an entry.
-    Review {
-        query: String,
-        resolved: Box<lattice_core::models::ResolvedCitation>,
-    },
-    /// Edit a paper's entry in the bibliography, as Add reference shows it.
-    EditEntry(Box<PaperSummary>),
-}
 
 /// What a stage id of the literature pipeline is doing, in words; an id it
 /// does not know reads as working rather than as nothing.
@@ -302,6 +253,9 @@ pub struct PapersPanel {
     pub(crate) recent: Option<RecentImport>,
     /// Citation keys or arXiv ids this window just added.
     pub(crate) just_added: HashSet<String>,
+    /// The link the box just added, by citation key, and what its entry
+    /// lacks; each listing reads it again.
+    just_lacking: Option<(String, Vec<String>)>,
     /// Counts the imports started, and the last one to land with whether it
     /// added its paper.
     import_tickets: u64,
@@ -391,6 +345,7 @@ impl PapersPanel {
             importing: None,
             recent: None,
             just_added: HashSet::new(),
+            just_lacking: None,
             import_tickets: 0,
             last_import: None,
             cite_ticket: None,
@@ -451,6 +406,7 @@ impl PapersPanel {
         self.navigations += 1;
         self.recent = None;
         self.just_added.clear();
+        self.just_lacking = None;
         self.expanded_hits.clear();
         self.abstracts = inspector::Abstracts::default();
         self.use_details = Default::default();
@@ -549,6 +505,7 @@ impl PapersPanel {
         self.load_generation += 1;
         let generation = self.load_generation;
         let list_root = root.clone();
+        let added = self.just_lacking.as_ref().map(|(key, _)| key.clone());
         let listing = cx.background_spawn(async move {
             let listed = core_papers::list_papers(&list_root);
             // Every import, download and removal ends in a listing: the
@@ -558,13 +515,24 @@ impl PapersPanel {
             }
             let downloads =
                 core_papers::list_bibliography_downloads(&list_root).unwrap_or_default();
-            (listed, downloads)
+            let lacking = added.and_then(|key| {
+                let (_, entry) =
+                    lattice_core::citation_audit::primary_entry(&list_root, &key).ok()??;
+                Some((key, add_sheet::facts::missing_of(&entry)))
+            });
+            (listed, downloads, lacking)
         });
         self._load = Some(cx.spawn(async move |this, cx| {
-            let (listed, downloads) = listing.await;
+            let (listed, downloads, lacking) = listing.await;
             this.update(cx, |this, cx| {
                 if this.load_generation != generation {
                     return;
+                }
+                if let Some((key, missing)) = lacking
+                    && let Some(just) = &mut this.just_lacking
+                    && just.0 == key
+                {
+                    just.1 = missing;
                 }
                 match listed {
                     Ok(papers) => {
