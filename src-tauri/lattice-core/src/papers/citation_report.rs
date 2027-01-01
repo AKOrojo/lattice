@@ -8,6 +8,7 @@
 use super::entry_fill::{conflicts, same_value, stated, FACTS};
 use super::upgrade::entry_fields;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Where a field's value was read; without a value, where it was looked for.
@@ -83,6 +84,16 @@ pub struct CitationReport {
 }
 
 impl CitationReport {
+    /// What `entry` lacks of title, author and year, and what `record`, a
+    /// page looked up, states differently. `evidence` is the lookup's own,
+    /// which says where it gave the site's name for an author.
+    pub fn of_entry(entry: &str, record: &str, evidence: Option<&Value>) -> Option<Self> {
+        let sources: Sources = evidence
+            .and_then(|it| serde_json::from_value(it.get("fields")?.clone()).ok())
+            .unwrap_or_default();
+        Self::new(Some(entry), entry, record, &sources)
+    }
+
     /// The report on `entry`, the bibliography's text for the document after
     /// `record` was merged into it. `before` is that entry's text until then,
     /// if it was there; `sources` say where the record's values were read.
@@ -94,7 +105,17 @@ impl CitationReport {
         let was = before.and_then(entry_fields).unwrap_or_default();
         let missing: Vec<String> = FACTS
             .iter()
-            .filter(|name| stated(&now, name).is_none())
+            // A biblatex date says the year, and an editor stands for the
+            // author of an edited book.
+            .filter(|name| {
+                let other = match **name {
+                    "author" => Some("editor"),
+                    "year" => Some("date"),
+                    _ => None,
+                };
+                stated(&now, name).is_none()
+                    && other.is_none_or(|other| stated(&now, other).is_none())
+            })
             .map(|name| name.to_string())
             .collect();
         let stand_ins: Vec<&str> =

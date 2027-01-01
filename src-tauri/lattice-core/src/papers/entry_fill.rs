@@ -8,6 +8,7 @@
 //! bibcite's `add` follows the same rule, but rewrites the whole file, so
 //! Lattice applies it to the entry's own text.
 
+use super::citation_report::Conflict;
 use super::upgrade::{entry_fields, entry_parts, publishes};
 use crate::citation_format::{closes_at_end, reorder_names, split_names, NameOrder};
 use crate::project;
@@ -85,7 +86,10 @@ pub(super) fn fill(entry: &str, record: &str, facts_only: bool) -> Option<String
             continue;
         }
         match local.get(&name) {
-            Some(blank) => edits.push((at(&blank.value), value.to_string())),
+            Some(blank) if is_whole(body, &blank.value) => {
+                edits.push((at(&blank.value), value.to_string()))
+            }
+            Some(_) => return None,
             None => added.push_str(&format!(",{separator}{name}{equals}{value}")),
         }
         filled.push(name);
@@ -110,6 +114,9 @@ pub(super) fn fill(entry: &str, record: &str, facts_only: bool) -> Option<String
         edits.push((entry_type, record[record_type].to_string()));
     }
     if !added.is_empty() {
+        if last.is_some_and(|field| !is_whole(body, &field.value)) {
+            return None;
+        }
         let end = entry_body.start + last.map_or(0, |field| field.value.end);
         // With no field to follow, the leading comma would double the key's.
         let text = if last.is_some() { added } else { format!("{},", &added[1..]) };
@@ -166,6 +173,56 @@ fn fills(name: &str, held: &Fields, found: &Fields, facts_only: bool) -> bool {
 fn is_address(value: &str) -> bool {
     let value = value.trim_start_matches(['{', ' ']);
     ["\\url", "http://", "https://"].iter().any(|start| value.starts_with(start))
+}
+
+/// Whether `span`, a field's value as parsed, is all of it. Of a value joined
+/// with `#` it can cover one part, and writing there would leave the rest
+/// behind: a braced or quoted first part ends before the `#`, and a bare one
+/// ends at a comma that may stand inside a later part's braces or quotes.
+fn is_whole(body: &str, span: &Range<usize>) -> bool {
+    let value = &body[span.clone()];
+    let rest = body[span.end..].trim_start();
+    (value.starts_with(['{', '"']) || closes_what_it_opens(value))
+        && (rest.is_empty() || rest.starts_with(','))
+}
+
+fn closes_what_it_opens(value: &str) -> bool {
+    let (mut depth, mut quoted) = (0_i32, false);
+    for c in value.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            '"' if depth == 0 => quoted = !quoted,
+            _ => {}
+        }
+    }
+    depth == 0 && !quoted
+}
+
+/// `entry` with the value of each of `chosen` replaced by the one found for it,
+/// every other byte as it was; with nothing chosen, `entry` itself. `None` when
+/// the entry has no such field, or the span parsed for it is not its whole value.
+pub fn with_values(entry: &str, chosen: &[Conflict]) -> Option<String> {
+    let (_, entry_body) = entry_parts(entry)?;
+    let body = &entry[entry_body.clone()];
+    let spans = project::bibliography_field_spans(body);
+    let mut edits = Vec::new();
+    for choice in chosen {
+        // As the parser reads a repeated field: the last one wins.
+        let field = spans
+            .iter()
+            .rfind(|field| body[field.name.clone()].eq_ignore_ascii_case(&choice.field))
+            .filter(|field| is_whole(body, &field.value))?;
+        let range = entry_body.start + field.value.start..entry_body.start + field.value.end;
+        edits.push((range, format!("{{{}}}", choice.found)));
+    }
+    let mut next = entry.to_string();
+    // From the end, so each range still names the text it was taken from.
+    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    for (range, value) in edits {
+        next.replace_range(range, &value);
+    }
+    Some(next)
 }
 
 /// The fields in which `record` says something else than `entry` does. A name
