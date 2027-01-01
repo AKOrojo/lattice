@@ -123,10 +123,10 @@ function formatted(paragraph: PmNode): string[] {
 }
 
 /**
- * Letters of both scripts, the punctuation of both, a symbol and a space. An
- * emoji outside the BMP is a known gap: the parser reads its halves as letters.
+ * Letters of both scripts, the punctuation of both, symbols and a space, with a
+ * letter and two emoji outside the BMP, which are two code units each.
  */
-const character = fc.constantFrom("a", "Z", "7", "好", "后", ".", ",", "!", "?", ":", ";", ")", "(", "\"", "'", "。", "，", "！", "？", "：", "（", "）", "「", "」", "…", "—", "✅", " ");
+const character = fc.constantFrom("a", "Z", "7", "好", "后", "𠮷", ".", ",", "!", "?", ":", ";", ")", "(", "\"", "'", "。", "，", "！", "？", "：", "（", "）", "「", "」", "…", "—", "✅", "😀", "👍", " ");
 const run = fc.record({
   text: fc.array(character, { minLength: 1, maxLength: 4 }).map((characters) => characters.join("")),
   formats: fc.subarray([...FORMATS]),
@@ -158,6 +158,7 @@ describe("saving and reopening random documents", () => {
 // The shortest cases the searches above found, kept whatever the seed.
 describe("cases the random documents found", () => {
   const strike = (text: string) => schema.text(text, [schema.marks.strike!.create()]);
+  const marked = (text: string, ...formats: string[]) => schema.text(text, formats.map((name) => schema.marks[name]!.create()));
   const formula = (tex: string) => schema.nodes.latticeMath!.create({ tex });
 
   it.each([
@@ -168,6 +169,8 @@ describe("cases the random documents found", () => {
     ["punctuation on the left only", [schema.text("x"), strike("（a"), schema.text("ay")], "&#x78;~~（a~~ay\n"],
     ["a Han character outside the BMP after", [strike("好。"), schema.text("𠮷")], "~~好。~~&#x20BB7;\n"],
     ["a Han character outside the BMP before", [schema.text("𠮷"), strike("（甲）")], "&#x20BB7;~~（甲）~~\n"],
+    ["an emoji after nested bold", [strike("a"), marked("a", "bold", "strike"), schema.text("😀")], "~~a**a**~~&#x1F600;\n"],
+    ["an emoji before a lone letter beside nested bold", [schema.text("😀"), strike("a"), marked("😀", "bold", "strike")], "&#x1F600;~~&#x61;**😀**~~\n"],
   ])("keeps strikethrough: %s", (_name, content, written) => {
     const { doc, baseline } = open("x\n");
     const edited = doc.copy(Fragment.from(schema.nodes.paragraph!.create(null, content)));
@@ -177,8 +180,6 @@ describe("cases the random documents found", () => {
     expect(formatted(open(saved).doc.child(0))).toEqual(formatted(edited.child(0)));
   });
 
-  const marked = (text: string, ...formats: string[]) => schema.text(text, formats.map((name) => schema.marks[name]!.create()));
-
   it.each([
     ["italic with punctuation before bold", [marked("x"), marked("7", "italic"), marked("…", "bold"), marked("y")], "&#x78;_7_**…**&#x79;\n"],
     ["a bold space beside italic", [marked("a", "italic"), marked(" ", "bold"), marked("b")], "_a_**&#x20;**&#x62;\n"],
@@ -186,6 +187,11 @@ describe("cases the random documents found", () => {
     ["bold italic closing in two steps", [marked("「a「", "italic"), marked("。", "bold"), marked("」", "bold", "italic")], "_「a「_**。_」_**\n"],
     ["a letter between two italic runs inside bold", [marked("，", "bold", "italic"), marked("Z", "bold"), marked("…", "bold", "italic")], "**_，_&#x5A;_…_**\n"],
     ["a backslash before the referenced letter", [marked("a\\x"), marked("…", "italic"), marked("c", "bold")], "a\\\\&#x78;_…_**c**\n"],
+    ["an emoji alone in bold between letters", [marked("x"), marked("😀", "bold"), marked("y")], "&#x78;**😀**&#x79;\n"],
+    ["italic ending in an emoji before a letter", [marked("a😀", "italic"), marked("b")], "*a😀*&#x62;\n"],
+    ["italic starting with an emoji after a letter", [marked("a"), marked("😀b", "italic")], "&#x61;*😀b*\n"],
+    ["underscore italic of an emoji beside bold", [marked("x"), marked("😀", "italic"), marked("c", "bold")], "&#x78;_😀_**c**\n"],
+    ["a Han character outside the BMP before bold punctuation", [marked("𠮷"), marked("。", "bold")], "&#x20BB7;**。**\n"],
   ])("keeps bold and italic: %s", (_name, content, written) => {
     const { doc, baseline } = open("x\n");
     const edited = doc.copy(Fragment.from(schema.nodes.paragraph!.create(null, content)));
