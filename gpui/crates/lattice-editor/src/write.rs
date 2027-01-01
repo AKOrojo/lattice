@@ -17,11 +17,16 @@ use std::{
 
 use gpui::{App, Entity, EntityId, Global};
 use language::Buffer;
+use lattice_core::{
+    export::{self, Format},
+    project::Author,
+    signed_writes::{self, Signing},
+};
 
 use crate::draft::Drafts;
 
-/// Who is changing the text. History is to record it, so it travels with the
-/// permission to write.
+/// Who is changing the text. It travels with the permission to write, and track
+/// changes signs what a [`Permit`] writes with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Writer {
     /// A command of the person writing: the only one a draft or a read-only
@@ -162,6 +167,8 @@ pub fn set_read_only(project: PathBuf, read_only: ReadOnly, cx: &mut App) {
 pub struct Permit {
     writer: Writer,
     command: Option<Command>,
+    /// The MCP client writing, by the name it gave.
+    client: Option<Arc<str>>,
 }
 
 #[derive(Clone)]
@@ -232,6 +239,7 @@ fn grant(
             drafts,
             touches: rewrites,
         }),
+        client: None,
     })
 }
 
@@ -248,6 +256,27 @@ pub fn permit_copy(destination: &Path, cx: &mut App) -> Result<Permit, Refusal> 
         })
         .unwrap_or_else(|| destination.to_path_buf());
     permit_files(&project, vec![destination.to_path_buf()], cx)
+}
+
+/// [`permit_copy`] for a file of `format` saved at `chosen`, with the name it
+/// lands in: asked of a name without its extension, a file already there
+/// under the full one would not be seen.
+pub fn permit_export(
+    chosen: &Path,
+    format: &Format,
+    cx: &mut App,
+) -> Result<(Permit, PathBuf), String> {
+    permit_named(export::destination(chosen, format)?, cx)
+}
+
+/// [`permit_export`] for a copy of a text file.
+pub fn permit_text_copy(chosen: &Path, cx: &mut App) -> Result<(Permit, PathBuf), String> {
+    permit_named(export::text_copy_destination(chosen)?, cx)
+}
+
+fn permit_named(destination: PathBuf, cx: &mut App) -> Result<(Permit, PathBuf), String> {
+    let permit = permit_copy(&destination, cx).map_err(|refusal| refusal.message())?;
+    Ok((permit, destination))
 }
 
 /// [`permit`] for a command that writes `files`, a folder with all it holds.
@@ -273,6 +302,15 @@ impl Permit {
         Self {
             writer: Writer::Agent,
             command: None,
+            client: None,
+        }
+    }
+
+    /// An agent reaching the app over MCP, which keeps its own name.
+    pub fn client(name: &str) -> Self {
+        Self {
+            client: Some(name.into()),
+            ..Self::agent()
         }
     }
 
@@ -280,6 +318,7 @@ impl Permit {
         Self {
             writer: Writer::Kept,
             command: None,
+            client: None,
         }
     }
 
@@ -287,24 +326,40 @@ impl Permit {
         self.writer
     }
 
+    /// Whom history names for this permit's writes. Text that is only kept is
+    /// nobody's new change.
+    fn author(&self) -> Option<Author> {
+        match self.writer {
+            Writer::You => Some(Author::You),
+            Writer::Agent => Some(match &self.client {
+                Some(name) => Author::Client(name.to_string()),
+                None => Author::Agent,
+            }),
+            Writer::Collaborator | Writer::Disk | Writer::Kept => None,
+        }
+    }
+
     /// Ask again as the write starts, for the command's own reach and for the
-    /// `targets` the call names.
-    fn check(&self, targets: &[&Path]) -> Result<(), String> {
-        let Some(command) = &self.command else {
-            return Ok(());
-        };
-        first_reached(command.drafts.files(), &*command.touches, targets)
-            .map_or(Ok(()), |file| Err(Refusal::Drafted(file).message()))
+    /// `targets` the call names. Writes on this thread are signed as this
+    /// permit's while the answer is held.
+    fn check(&self, targets: &[&Path]) -> Result<Signing, String> {
+        if let Some(command) = &self.command
+            && let Some(file) = first_reached(command.drafts.files(), &*command.touches, targets)
+        {
+            return Err(Refusal::Drafted(file).message());
+        }
+        Ok(signed_writes::sign(self.author()))
     }
 
     /// [`Permit::check`] for a write over `project` that skips the `skipped`
     /// files: a draft that started since is in neither.
-    fn check_skipping(&self, project: &Path, skipped: &[String]) -> Result<(), String> {
-        let Some(command) = &self.command else {
-            return Ok(());
-        };
-        first_unskipped(command.drafts.files(), project, skipped)
-            .map_or(Ok(()), |file| Err(Refusal::Drafted(file).message()))
+    fn check_skipping(&self, project: &Path, skipped: &[String]) -> Result<Signing, String> {
+        if let Some(command) = &self.command
+            && let Some(file) = first_unskipped(command.drafts.files(), project, skipped)
+        {
+            return Err(Refusal::Drafted(file).message());
+        }
+        Ok(signed_writes::sign(self.author()))
     }
 }
 

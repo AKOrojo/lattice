@@ -107,7 +107,10 @@ pub fn upgrade_bibliography(
                 .collect();
             super::sources::remember_rewrite(root, &current, &after, &upgraded);
             let after = crate::citation_format::format_written(&after, &upgraded);
-            fs::write(project::safe_path(root, &bibliography)?, &after).map_err(err)?;
+            let path = project::safe_path(root, &bibliography)?;
+            let written = crate::signed_writes::After::Bytes(after.as_bytes());
+            crate::signed_writes::noting(&path, written, || fs::write(&path, &after))
+                .map_err(err)?;
             crate::bib_turn_guard::note_write(root, &bibliography);
             changed = true;
         }

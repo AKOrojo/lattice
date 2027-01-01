@@ -622,9 +622,15 @@ pub fn revert(
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent).map_err(err)?;
                 }
-                fs::write(path, content).map_err(err)?;
+                let after = crate::signed_writes::After::Bytes(content.as_bytes());
+                crate::signed_writes::noting(&path, after, || fs::write(&path, content))
+                    .map_err(err)?;
             }
-            None if path.exists() => fs::remove_file(path).map_err(err)?,
+            None if path.exists() => {
+                let after = crate::signed_writes::After::Removed;
+                crate::signed_writes::noting(&path, after, || fs::remove_file(&path))
+                    .map_err(err)?
+            }
             None => {}
         }
         crate::bib_turn_guard::note_write(root, &change.path);

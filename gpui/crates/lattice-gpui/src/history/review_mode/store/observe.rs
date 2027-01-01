@@ -8,11 +8,14 @@ use std::{
 };
 
 use gpui::{App, Context};
-use lattice_core::project::{self, Author, Authorship, Found, Untracked};
+use lattice_core::{
+    project::{self, Author, Authorship, Found, Untracked},
+    signed_writes,
+};
 use serde_json::Value;
 
 use super::{
-    ReviewModes, editor_text, renames,
+    ReviewModes, editor_text, renames, signing,
     sync::{self, Moved},
 };
 use crate::history::review_mode::diff;
@@ -141,14 +144,26 @@ impl ReviewModes {
     ) {
         for (path, text) in files {
             match text {
-                Some(text) => self.take_version(root, &path, &editor_text(&text), cx),
+                Some(text) => {
+                    let mark = signed_writes::mark();
+                    self.take_version(root, &path, &editor_text(&text), mark, cx)
+                }
                 None => self.forget(root, &path, cx),
             }
         }
     }
 
-    /// `path` is `text` because another version of it was brought in.
-    fn take_version(&mut self, root: &Path, path: &str, text: &str, cx: &mut Context<Self>) {
+    /// `path` is `text`, as read at `mark`, because another version of it was
+    /// brought in. A write noted since waits for the read that sees it.
+    pub(super) fn take_version(
+        &mut self,
+        root: &Path,
+        path: &str,
+        text: &str,
+        mark: u64,
+        cx: &mut Context<Self>,
+    ) {
+        signing::taken(root, path, text, mark);
         self.stamp(root, path);
         let Some(review) = self.projects.get_mut(root).filter(|review| review.active) else {
             return;
@@ -184,17 +199,68 @@ impl ReviewModes {
         source: Source,
         cx: &mut Context<Self>,
     ) {
-        self.observe_made(root, path, text, source, None, cx);
+        self.observe_edit(root, path, text, source, None, None, cx);
     }
 
-    /// `observe`, with the edits the source's buffer made to get there.
-    pub fn observe_made(
+    /// The buffer's `text` of `path` is from `source`, with the edits the
+    /// buffer made to get there, and by `signed` where that is known.
+    #[allow(clippy::too_many_arguments)]
+    pub fn observe_edit(
         &mut self,
         root: &Path,
         path: &str,
         text: &str,
         source: Source,
         made: Option<Vec<diff::Edit>>,
+        signed: Option<Author>,
+        cx: &mut Context<Self>,
+    ) {
+        if source == Source::Disk {
+            self.observe_disk(root, path, text, 0, cx);
+        } else {
+            self.observed(root, path, text, source, made, signed, cx);
+        }
+    }
+
+    /// `path` was read from disk, by a read that began at `mark`: one change
+    /// for each signed write it holds, and one for what none accounts for.
+    pub fn observe_disk(
+        &mut self,
+        root: &Path,
+        path: &str,
+        text: &str,
+        mark: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let text = editor_text(text);
+        // Read even when nothing is recorded below, so none waits for a later
+        // change.
+        let writes = signing::taken(root, path, &text, mark);
+        // A file whose deletion was read holds nothing, so a write that makes
+        // it again follows on from there.
+        let seen = self.holds(root, path).unwrap_or_default();
+        let steps = signing::steps(&seen, &text, &writes);
+        if steps.is_empty() {
+            // An empty new file is still someone's, and a file seen as it is
+            // may have waited for this look.
+            let by = writes.last().map(|write| write.by.clone());
+            self.observed(root, path, &text, Source::Disk, None, by, cx);
+        }
+        for (text, by) in steps {
+            self.observed(root, path, &text, Source::Disk, None, by, cx);
+        }
+    }
+
+    /// One change of `path` to `text`, by `signed` if a signed write made it.
+    #[allow(clippy::too_many_arguments)]
+    fn observed(
+        &mut self,
+        root: &Path,
+        path: &str,
+        text: &str,
+        source: Source,
+        made: Option<Vec<diff::Edit>>,
+        signed: Option<Author>,
         cx: &mut Context<Self>,
     ) {
         self.stamp(root, path);
@@ -231,15 +297,13 @@ impl ReviewModes {
         let author = match source {
             Source::Coauthor => None,
             Source::Decision => Some(Author::You),
-            _ => Some(
-                self.announced(root, path, &seen, &text, source)
-                    .unwrap_or_else(|| match source {
-                        Source::Typed | Source::Undone => Author::You,
-                        Source::Page if !self.agent_writing(root, cx) => Author::You,
-                        Source::Disk if !self.agent_writing(root, cx) => Author::Outside,
-                        _ => Author::Agent,
-                    }),
-            ),
+            _ => Some(signed.unwrap_or_else(|| match source {
+                // A file on disk that no signed write accounts for: the
+                // Agent panel's own process writes there too.
+                Source::Disk if self.agent_writing(root, cx) => Author::Agent,
+                Source::Disk => Author::Outside,
+                _ => Author::You,
+            })),
         };
         let mut edits: Vec<_> = diff::edits_between(&seen, &text)
             .into_iter()
@@ -252,7 +316,6 @@ impl ReviewModes {
         // With the setting off, tracking it started takes on nothing new and
         // only holds what already waits.
         let off = !self.marking && author.is_some();
-        let calling = self.page_call(root, path);
         if edited {
             self.sequence += 1;
         }
@@ -272,8 +335,7 @@ impl ReviewModes {
             });
         // For the Agent's changes alone, what the writer types is part of
         // what they are reviewed against.
-        let accepted =
-            review.automatic && !deciding && !calling && (author == Some(Author::You) || off);
+        let accepted = review.automatic && !deciding && (author == Some(Author::You) || off);
         // What was typed inside a waiting change stays for review, signed too.
         let mut inside = false;
         let mut run = review.typed.remove(path);
@@ -390,6 +452,12 @@ impl ReviewModes {
     /// Drop all that is known of `path`: its deletion stands, or a new file
     /// is gone.
     pub fn forget(&mut self, root: &Path, path: &str, cx: &mut Context<Self>) {
+        self.forget_as_of(root, path, signed_writes::mark(), cx);
+    }
+
+    /// [`Self::forget`], for a file a read begun at `mark` found gone.
+    fn forget_as_of(&mut self, root: &Path, path: &str, mark: u64, cx: &mut Context<Self>) {
+        signed_writes::take(&root.join(path), mark, |write| write.after.is_none());
         let Some(review) = self.projects.get_mut(root).filter(|review| review.active) else {
             return;
         };
@@ -445,6 +513,7 @@ impl ReviewModes {
             return;
         };
         let generation = review.generation;
+        let mark = signed_writes::mark();
         let all = paths.is_none();
         let known = review.bases.keys().chain(review.changes.keys()).cloned();
         let mut candidates: BTreeSet<String> = match &paths {
@@ -565,7 +634,7 @@ impl ReviewModes {
                     this.reconcile(&root, None, cx);
                     return;
                 }
-                this.take(&root, reads, &moved, issued, cx);
+                this.take(&root, reads, &moved, (issued, mark), cx);
                 // The first full read says whether anything waits at all.
                 if all
                     && let Some(review) = this.projects.get_mut(&root)
@@ -584,7 +653,7 @@ impl ReviewModes {
         root: &PathBuf,
         mut reads: Vec<Read>,
         moved: &Moved,
-        issued: u64,
+        (issued, mark): (u64, u64),
         cx: &mut Context<Self>,
     ) {
         // A buffer with unsaved edits is what its file holds, to the writer.
@@ -619,9 +688,9 @@ impl ReviewModes {
                 Found::Text(text) => {
                     review.blocked.remove(&path);
                     if moved.brought.contains(&path) {
-                        self.take_version(root, &path, &editor_text(&text), cx);
+                        self.take_version(root, &path, &editor_text(&text), mark, cx);
                     } else {
-                        self.observe(root, &path, &text, Source::Disk, cx);
+                        self.observe_disk(root, &path, &text, mark, cx);
                     }
                 }
                 Found::Untracked(reason) => {
@@ -630,9 +699,9 @@ impl ReviewModes {
                     }
                 }
                 Found::Absent if based && !moved.removed.contains(&path) => {
-                    self.observe_deletion(root, &path, cx)
+                    self.observe_deletion(root, &path, mark, cx)
                 }
-                Found::Absent => self.forget(root, &path, cx),
+                Found::Absent => self.forget_as_of(root, &path, mark, cx),
             }
             // As of when it was read, so a read begun later still counts.
             if let Some(review) = self.projects.get_mut(root) {
@@ -641,20 +710,26 @@ impl ReviewModes {
         }
     }
 
-    fn observe_deletion(&mut self, root: &Path, path: &str, cx: &mut Context<Self>) {
+    fn observe_deletion(&mut self, root: &Path, path: &str, mark: u64, cx: &mut Context<Self>) {
+        let writes = signed_writes::take(&root.join(path), mark, |write| write.after.is_none());
         if self.change(root, path) == Some(Change::Deleted) {
             return;
         }
-        let by = if self.agent_writing(root, cx) {
-            Author::Agent
-        } else {
-            Author::Outside
-        };
-        let by = self
-            .announced(root, path, "", "", Source::Disk)
-            .unwrap_or(by);
+        // Only a removal that ends them: after one of the entry's writes made
+        // the file again, whoever removed it then signed nothing.
+        let by = writes
+            .last()
+            .filter(|write| write.after.is_none())
+            .map(|write| write.by.clone())
+            .unwrap_or_else(|| {
+                if self.agent_writing(root, cx) {
+                    Author::Agent
+                } else {
+                    Author::Outside
+                }
+            });
         if !self.marking && self.automatic(root) {
-            self.forget(root, path, cx);
+            self.forget_as_of(root, path, mark, cx);
             return;
         }
         self.bump(root, path);
