@@ -8,7 +8,7 @@ use anyhow::Result;
 use gpui::{AsyncApp, Entity};
 use serde_json::json;
 
-use super::{Run, Steps};
+use super::{Run, Steps, narrow_window::WIDE_WINDOW};
 use crate::{
     editor_panel::{DocumentView, EditorPanel},
     settings,
@@ -23,6 +23,10 @@ impl Run {
     ) -> Result<()> {
         let before = cx.update(|cx| crate::editor_panel::views::split_ratio(cx));
         let focus = panel.clone();
+        // A narrow editor panel stacks the split, with no divider to move.
+        let window_size = self.with_window(cx, |_, window, _| window.viewport_size())?;
+        let height = f32::from(window_size.height);
+        self.resize_to(cx, WIDE_WINDOW, height).await?;
         self.with_window(cx, move |_, window, cx| {
             focus.update(cx, |panel, cx| panel.focus_split_divider(window, cx));
             for key in ["right", "right", "left"] {
@@ -33,6 +37,8 @@ impl Run {
         let moved = ((after - before) - 0.03).abs() < 1e-4 || (after - 0.8).abs() < 1e-4;
         // Back where it was, for the checks after.
         cx.update(|cx| crate::editor_panel::views::set_split_ratio(before, cx));
+        self.resize_to(cx, f32::from(window_size.width), height)
+            .await?;
         steps.check(
             "Split's divider, focused, moves 3% with each arrow key",
             moved,
