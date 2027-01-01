@@ -15,10 +15,12 @@ import { stringifyMarkdownTree, UPPERCASE_CHECK, type LatticeNodeStyle } from ".
 import { imageKey, writeImageTag } from "./html-image";
 import { INLINE_HTML_TAGS } from "./inline-syntax";
 import { parseRow } from "./media-row";
+import { changes } from "./authored-bytes";
 import { citationKey, displayMathTex, SINGLE_LINE_DISPLAY } from "./markdown-to-document";
 import { writeOpenTag, type ComponentProp } from "./mdx-components";
 import { lostAtLineEnd, semanticKey } from "./semantic-key";
 import { inferPaperSpans, sameSpans, writeLayoutMarker, type Span } from "./table-spans";
+import { escapedOffsets } from "./text-source-alignment";
 
 /** A minimal mdast node shape; see the note on `Positioned` in markdown-to-document. */
 export type MdNode = { type: string; children?: MdNode[]; value?: string; data?: { lattice?: LatticeNodeStyle; kept?: MdNode }; [key: string]: unknown };
@@ -29,6 +31,8 @@ export type SerializeOptions = {
   authoredSpacing?: boolean;
   /** An edited component's body with its unchanged blocks in their own bytes, or null where it cannot be written so. */
   keptBody?: (component: PmNode) => string | null;
+  /** Write every column from its blocks, so two spellings differ only where the blocks do (authored-bytes.ts). */
+  freshColumns?: boolean;
   /** A fence spliced in place, or the bytes of a block beside a move into or out of a column. */
   kept?: KeptSource;
 };
@@ -211,7 +215,7 @@ function component(node: PmNode, options: SerializeOptions): MdNode {
 function column(node: PmNode, options: SerializeOptions): MdNode {
   const tags = { type: "latticeComponent", open: cellOpen(Number(node.attrs.width)), close: CELL_CLOSE };
   const inner = node.attrs.inner as string | null;
-  if (inner != null && node.attrs.bodyKey === semanticKey(node.children)) return { ...tags, inner };
+  if (!options.freshColumns && inner != null && node.attrs.bodyKey === semanticKey(node.children)) return { ...tags, inner };
   return { ...tags, lead: "\n\n", trail: "\n\n", children: blocks(node.children, options) };
 }
 
@@ -376,9 +380,38 @@ export function imageSource(attrs: Record<string, unknown>): string {
 }
 
 /**
- * A `latticeSource` mark still describes its run only when the run's text is
- * exactly the value it was parsed from and the run sits under one set of
- * formatting marks; otherwise the run is written from its text.
+ * How a run that read `was`, written as `source`, is written now that it reads
+ * `now`: what no edit touched keeps its escapes and references. The mark holds
+ * the run as opened, so several edits, saved in turn, may stand in one run.
+ */
+function editedPieces(was: string, source: string, now: string): { value: string; source?: string }[] {
+  if (now === was) return [{ value: now, source }];
+  const offsets = escapedOffsets(was, source);
+  if (!offsets) return [{ value: now }];
+  // No span may cut what one reference spells.
+  const inside = (at: number) => at > 0 && offsets[at] === offsets[at - 1];
+  const spans: { from: number; to: number; nowFrom: number; nowTo: number }[] = [];
+  let grown = 0;
+  for (const change of changes(was, now)) {
+    let { from, to } = change;
+    const shift = grown;
+    grown += change.insert.length - (to - from);
+    while (inside(from)) from -= 1;
+    while (inside(to)) to += 1;
+    const last = spans.at(-1);
+    if (last && from <= last.to) [last.to, last.nowTo] = [Math.max(last.to, to), Math.max(last.to, to) + grown];
+    else spans.push({ from, to, nowFrom: from + shift, nowTo: to + grown });
+  }
+  const kept = (from: number, to: number) => ({ value: was.slice(from, to), source: source.slice(offsets[from], offsets[to]) });
+  return [
+    ...spans.flatMap((span, index) => [kept(spans[index - 1]?.to ?? 0, span.from), { value: now.slice(span.nowFrom, span.nowTo) }]),
+    kept(spans.at(-1)?.to ?? 0, was.length),
+  ];
+}
+
+/**
+ * A `latticeSource` mark still describes its run only while the run sits under
+ * one set of formatting marks; otherwise the run is written from its text.
  */
 function collapseSourceRuns(input: Leaf[]): Leaf[] {
   const output: Leaf[] = [];
@@ -394,8 +427,9 @@ function collapseSourceRuns(input: Leaf[]): Leaf[] {
     const run = input.slice(index, last + 1);
     const value = run.map((item) => item.node.value).join("");
     const uniform = run.every((item) => PmMarkSet.same(item.marks, leaf.marks));
-    if (uniform && value === mark.attrs.value) {
-      output.push({ node: { type: "text", value, data: { lattice: { pieces: [{ value, source: String(mark.attrs.source) }] } } }, marks: leaf.marks });
+    if (uniform) {
+      const pieces = editedPieces(String(mark.attrs.value), String(mark.attrs.source), value);
+      output.push({ node: { type: "text", value, data: { lattice: { pieces } } }, marks: leaf.marks });
     } else {
       output.push(...run);
     }

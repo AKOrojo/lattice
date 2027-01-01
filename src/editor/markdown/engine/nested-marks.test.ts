@@ -55,13 +55,11 @@ it("draws a bold run holding a bold run as one bold run", () => {
   expect(marksOf(open(NESTED).doc, NESTED_RUN)).toEqual(["bold"]);
 });
 
-// Once the list is edited it is written again, and the inner run's `**` go: the run is written as the one bold run it
-// reads as, so it reads back the same.
-it("writes the run as one bold run when the list is edited", () => {
+it("keeps the inner run's delimiters when another item is edited", () => {
   const { doc, baseline } = open(NESTED);
   const saved = serializeMarkdown(replaced(doc, "Draft", "Send"), baseline);
   expect(saved.verified).toBe(true);
-  expect(saved.text).toBe("1. **Reviews are due by Friday noon at the latest**\n2. Send the rebuttal\n");
+  expect(saved.text).toBe(NESTED.replace("Draft", "Send"));
   const reopened = open(saved.text).doc;
   expect(kinds(reopened)).toEqual(["orderedList"]);
   expect(marksOf(reopened, NESTED_RUN)).toEqual(["bold"]);
@@ -75,8 +73,7 @@ it("opens the reported list as a list, its sentence as two bold runs around a pl
   expect(marksOf(doc, "队间探索（保留方差）")).toEqual(["bold"]);
 });
 
-// The list is written again when another of its items is edited; the sentence keeps its bytes rather than taking
-// `&#x4E0E;` for the 与 that plain CommonMark would need to close the first run.
+// Plain CommonMark would need `&#x4E0E;` for the 与 to close the first run, were the sentence written again.
 it("keeps the sentence as written when another item of the list is edited", () => {
   const { doc, baseline } = open(LIST);
   const saved = serializeMarkdown(replaced(doc, "协调摩擦", "协调成本"), baseline);

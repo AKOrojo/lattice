@@ -87,14 +87,25 @@ function untouched(file: string, saved: string, top: number, path: readonly numb
   if (change.kind !== "word") return;
   const parts = tables(is);
   const typed = parts.findIndex((part, index) => index % 2 === 1 && part.includes(TYPED));
+  // `_` against the typed letters is no delimiter, so that run is written with `*`.
+  const underscored = was.includes("_")
+    ? is.replace(new RegExp(`(?<=${TYPED})\\*([^*\n]+)\\*|\\*([^*\n]+)\\*(?=${TYPED})`), "_$1$2_")
+    : is;
   // A space left on a blank code line is not a change.
-  const by = indentOf(before[top]!);
-  // The editor does not keep the second space after a marker in a list it writes again.
-  const compared = (text: string) => tables(text).filter((_, index) => index !== typed).join("").replace(TYPED, "").replace(/ +$/gm, "")
-    .replace(/^([-*]|1\.) {2}/gm, "$1 ");
-  expect([compared(was), compared(dedent(was, by))], context).toContain(compared(is));
-  const gap = before[top]!.gapBefore;
-  expect([gap, dedent(gap, by)], context).toContain(after[top]!.gapBefore);
+  const apart = (text: string) => tables(text).filter((_, index) => index !== typed).join("");
+  const trimmed = (text: string) => text.replace(/ +$/gm, "");
+  const compared = (text: string) => trimmed(apart(text).replace(TYPED, ""));
+  // A run of its kind touching the one now written with `*` joins it.
+  const pairs = /_([^_*\n]+)_\*([^*\n]+)\*|\*([^*\n]+)\*_([^_*\n]+)_/g;
+  // Only the pair the typed letters stand against, there and not another spelled alike.
+  const together = [...was.matchAll(pairs)].flatMap((match) => {
+    const joined = `*${match.slice(1).join("")}*`;
+    return [TYPED + joined, joined + TYPED].map((beside) => was.slice(0, match.index) + beside + was.slice(match.index + match[0].length));
+  }).find((candidate) => trimmed(apart(candidate)) === trimmed(apart(is))) ?? was;
+  // The run kept its marker, only the one beside the typed letters changed, or it joined its neighbour.
+  const either = [compared(is), compared(underscored)];
+  expect(either, context).toContain(compared(together));
+  expect(after[top]!.gapBefore, context).toBe(before[top]!.gapBefore);
 }
 
 function check(file: string, change: Edit) {
@@ -108,6 +119,8 @@ function check(file: string, change: Edit) {
   expect(semanticKey(open(saved).doc.children), context).toBe(semanticKey(edited.doc.children));
   if (file.includes("\r\n")) expect(saved.replace(/\r\n/g, ""), context).not.toContain("\n");
   untouched(file, saved, edited.top, edited.path, change, edited.doc, context);
+  // A typed word needs no character reference, except to keep a struck run beside it.
+  if (change.kind === "word" && !file.includes("~~")) expect(saved, context).not.toContain("&#x");
   // A width is written where GitHub reads it.
   if (change.kind === "width") expect(saved, context).toContain(`width="${WIDTH}"`);
 }
@@ -215,9 +228,113 @@ describe("cases the random documents found", () => {
     expect(open(file).doc.child(0).textContent).toBe(file.trim().replace("&#x20;", " "));
   });
 
+  /** `file` with `z` typed after the first `after` in the text the editor shows. */
+  function typedAfter(file: string, after: string): string {
+    const { doc, baseline } = open(file);
+    let at = -1;
+    doc.descendants((node, pos) => {
+      if (at < 0 && node.text?.includes(after)) at = pos + node.text.indexOf(after) + after.length;
+    });
+    return serializeMarkdown(new Transform(doc).insert(at, schema.text("z", doc.resolve(at).marks())).doc, baseline).text;
+  }
+
+  it.each([
+    ["a hand-aligned table in an item", "- a\n\n  | h    |   k |\n  |:-----|----:|\n  | y |   2 |\n", "- az\n\n  | h    |   k |\n  |:-----|----:|\n  | y |   2 |\n"],
+    ["markers padded with several spaces", "1.  a\n2.  b\n", "1.  az\n2.  b\n"],
+    ["a fence indented under an item", "- a\n\n   ```\n   x\n   ```\n", "- az\n\n   ```\n   x\n   ```\n"],
+    ["a blank-line code block in an item", "- a\n\n  ```\n\n  ```\n", "- az\n\n  ```\n\n  ```\n"],
+    ["double blank lines inside an item", "- a\n\n\n  c\n- b\n", "- az\n\n\n  c\n- b\n"],
+    ["a quoted list", "> -   a\n> -   b\n", "> -   az\n> -   b\n"],
+  ])("keeps every other byte of %s", (_name, file, written) => {
+    expect(typedAfter(file, "a")).toBe(written);
+  });
+
+  it("types into a fence holding one blank line without rewriting the list", () => {
+    const file = "- a\n\n  ```\n\n  ```\n\n  | h    |   k |\n  |:-----|----:|\n  | y |   2 |\n";
+    const { doc, baseline } = open(file);
+    let at = -1;
+    doc.descendants((node, pos) => {
+      if (node.type.name === "codeBlock") at = pos + 1;
+    });
+    const saved = serializeMarkdown(new Transform(doc).insert(at, schema.text("z")).doc, baseline).text;
+    expect(saved).toBe(file.replace("```\n\n", "```\n  z\n"));
+  });
+
+  it("types into that fence in a list indented as a whole", () => {
+    const file = " - a\n   ```\n\n   ```\n - b\n";
+    const { doc, baseline } = open(file);
+    let at = -1;
+    doc.descendants((node, pos) => {
+      if (node.type.name === "codeBlock") at = pos + 1;
+    });
+    const saved = serializeMarkdown(new Transform(doc).insert(at, schema.text("z")).doc, baseline).text;
+    expect(saved).toBe(file.replace("```\n\n", "```\n   z\n"));
+  });
+
+  it("types at the start of a code line in a fence indented more than Lattice writes it", () => {
+    const file = "-   a\n    ```\n        x\n    ```\n";
+    const { doc, baseline } = open(file);
+    let at = -1;
+    doc.descendants((node, pos) => {
+      if (node.type.name === "codeBlock") at = pos + 1;
+    });
+    const saved = serializeMarkdown(new Transform(doc).insert(at, schema.text("z")).doc, baseline).text;
+    expect(saved).toBe(file.replace("        x", "    z    x"));
+  });
+
+  it("types into a further-indented fence in a quoted list", () => {
+    const file = "> -   a\n>     ```\n>       y\n>     ```\n";
+    const { doc, baseline } = open(file);
+    let at = -1;
+    doc.descendants((node, pos) => {
+      if (node.type.name === "codeBlock") at = pos + 1;
+    });
+    const saved = serializeMarkdown(new Transform(doc).insert(at, schema.text("z")).doc, baseline).text;
+    expect(saved).toBe(file.replace("  y", "z  y"));
+  });
+
+  it("types on the empty first line of a fence in a list indented as a whole", () => {
+    const file = "  - a\n    ```\n\n    x\n    ```\n";
+    const { doc, baseline } = open(file);
+    let at = -1;
+    doc.descendants((node, pos) => {
+      if (node.type.name === "codeBlock") at = pos + 1;
+    });
+    const saved = serializeMarkdown(new Transform(doc).insert(at, schema.text("z")).doc, baseline).text;
+    expect(saved).toBe(file.replace("```\n\n", "```\n    z\n"));
+  });
+
+  it("keeps a list's bytes in the second of two components when its only block is typed in", () => {
+    const callout = (body: string) => `<Callout type="note">\n\n${body}\n\n</Callout>\n`;
+    const file = `${callout("a")}\n${callout("- b\n\n\n- c")}`;
+    expect(typedAfter(file, "b")).toBe(file.replace("- b", "- bz"));
+  });
+
+  it.each([
+    ["emphasis", "ab _it_\n", "ab z*it*\n"],
+    ["strong emphasis", "ab __it__\n", "ab z**it**\n"],
+  ])("writes no character reference for typing before underscored %s", (_name, file, written) => {
+    expect(typedAfter(file, "ab ")).toBe(written);
+  });
+
   it("rejects a save that drops the next block's indent", () => {
     const edited = open("a7\n\n## b\n").doc;
     expect(() => untouched("a\n\n  ## b\n", "a7\n\n## b\n", 0, [], { kind: "digit", at: 0, pick: 0 }, edited, "")).toThrow();
+  });
+
+  const typedInList = (file: string, saved: string) => () => (
+    untouched(file, saved, 0, [], { kind: "word", at: 0, pick: 0 }, open(saved).doc, "")
+  );
+
+  it.each([
+    ["away from the typed letters", "- _it_*more* tail\n", `- *itmore* tail${TYPED}\n`],
+    ["spelled like the ones beside them", "- _it_*more* x *itmore*\n", `- *itmore* x ${TYPED}*itmore*\n`],
+  ])("rejects a save that joins italic runs %s", (_name, file, saved) => {
+    expect(typedInList(file, saved)).toThrow();
+  });
+
+  it("accepts a save that joins the italic runs the typed letters stand against", () => {
+    expect(typedInList("- a _it_*more* x\n", `- a ${TYPED}*itmore* x\n`)).not.toThrow();
   });
 
   it("rejects a save that flushes a fence no list is written flush above", () => {

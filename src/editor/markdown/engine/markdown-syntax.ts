@@ -17,7 +17,7 @@ import { autolinkLiteralSpans } from "./autolink-literal";
 import { TABLE_CLOSE, TABLE_OPEN } from "./columns-source";
 import { remarkLatexMath } from "./latex-math-syntax";
 import { UPPERCASE_CHECK, writeListItem } from "./list-item-syntax";
-import { besideDelimiters, prepareSafeTree } from "./delimiter-runs";
+import { besideDelimiters, prepareSafeTree, starInWords } from "./delimiter-runs";
 import { writeRun } from "./attention-syntax";
 
 export { UPPERCASE_CHECK };
@@ -264,6 +264,7 @@ function latticeHandlers(mode: SerializeMode, stock: Record<string, Handle>): Re
         : pieces ? pieces.map((piece) => piece.source ?? piece.value).join("") : (node as Text).value;
       return besideDelimiters(written, node as Text, parent);
     },
+    // The safe style keeps the `_` it gave a run to part it from its neighbour (delimiter-runs.ts).
     emphasis: (node, _parent, state, info) => keepNeighbours(state, literal, writeRun(
       node as Parents, state, info, "emphasis", styleOf(node)?.marker || "*",
     )),
@@ -578,5 +579,6 @@ function processorFor(mode: SerializeMode): Serializer {
 /** Serialize block-level mdast, without the final newline remark-stringify appends. */
 export function stringifyMarkdownTree(tree: Root, mode: SerializeMode): string {
   if (mode === "safe") prepareSafeTree(tree);
+  else starInWords(tree);
   return processorFor(mode).stringify(tree).replace(/\n$/, "");
 }
