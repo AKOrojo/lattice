@@ -30,6 +30,7 @@ import { documentBlocks, rawBlock, type BlockRange, type ParseOptions } from "./
 import { semanticKey } from "./semantic-key";
 import { spliceFence } from "./fence-splice";
 import { movedBodies } from "./source-move";
+import { openBlocksLast } from "./open-blocks";
 
 export { semanticKey } from "./semantic-key";
 
@@ -99,9 +100,13 @@ function parseBlocks(body: string, schema: Schema, context: string, frontmatter:
   }
   const rest = body.slice(cursor);
   const offset = cursor;
-  for (const range of parseRanges(rest, schema, context, options, labels)) {
-    push(offset + range.from, offset + Math.min(range.to, rest.length), range.json);
-  }
+  const ranges = parseRanges(rest, schema, context, options, labels);
+  ranges.forEach((range, index) => {
+    let to = Math.min(range.to, rest.length);
+    // Blank lines a list or footnote took in with HTML never closed part it from the next block.
+    if (index < ranges.length - 1) while (rest.charAt(to - 1) === "\n") to -= 1;
+    push(offset + range.from, offset + to, range.json);
+  });
   return { entries, trailing: body.slice(cursor), labels };
 }
 
@@ -353,7 +358,7 @@ type Assembly = { entries: BaselineEntry[]; labels: Labels; verified: boolean; s
  * keep them apart. `outer` is given for a component's body: the kept bytes of the file it stands in.
  */
 export function serializeMarkdown(doc: PmNode, baseline: MarkdownBaseline): SerializedMarkdown {
-  const saved = serializeBlocks(doc, baseline);
+  const saved = serializeBlocks(openBlocksLast(doc, baseline.entries.map((entry) => entry.node)), baseline);
   const entries = openedAsBody(saved.baseline.entries, saved.baseline.trailing);
   if (!entries) return saved;
   const body = entries.map((entry) => entry.gapBefore + entry.source).join("") + saved.baseline.trailing;
