@@ -2520,6 +2520,7 @@ msgid "An edit is still on its way to Overleaf. Try accepting again in a moment.
 msgstr "修改还在传，请稍后再接受"
 
 #: src/overleaf/use-overleaf-realtime.ts
+#: src/overleaf/use-overleaf-track-changes.ts
 msgid "An edit is still on its way to Overleaf. Try again in a moment."
 msgstr "还有修改正在传到 Overleaf，请稍后再试"
 
@@ -4096,6 +4097,10 @@ msgstr "正在检查 {completed} / {progressTotal}…"
 msgid "Checking out files…"
 msgstr "正在检出文件…"
 
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Checking Overleaf Track Changes support…"
+msgstr "正在检查 Overleaf 修订支持状态…"
+
 #: src/overleaf/overleaf-connect.tsx
 msgid "Checking the connection to {linkedHost}…"
 msgstr "正在检查 {linkedHost}…"
@@ -4110,6 +4115,7 @@ msgid "Checking your Overleaf connection…"
 msgstr "正在检查 Overleaf…"
 
 #: src/onboarding/get-started-panel.tsx
+#: src/overleaf/overleaf-connect.tsx
 #: src/papers/bibliography-audit.tsx
 #: src/project/arxiv-export-dialog.tsx
 msgid "Checking…"
@@ -5496,6 +5502,12 @@ msgstr "找不到文件“{path}”"
 msgid "Could not find this passage in the PDF"
 msgstr "在 PDF 里找不到这段文字"
 
+#. placeholder {0}: String(reason)
+#: src/overleaf/overleaf-realtime-join.ts
+#: src/overleaf/overleaf-realtime-lifecycle.ts
+msgid "Could not hand this file back to Overleaf sync ({0}). Syncing remains paused for this file."
+msgstr "无法将此文件交回 Overleaf 同步（{0}）。此文件的同步仍处于暂停状态。"
+
 #: src/overleaf/use-overleaf-realtime.ts
 msgid "Could not hand this file back to Overleaf sync ({detail}). Syncing remains paused for this file."
 msgstr "此文件暂停同步（{detail}）"
@@ -5828,6 +5840,10 @@ msgstr "无法解压 rtex 安装包：{error}"
 #: src/platform/host-errors-setup.ts
 msgid "Could not unpack the TeX Live installer: {error}"
 msgstr "无法解压 TeX Live 安装程序：{error}"
+
+#: src/overleaf/overleaf-connect.tsx
+msgid "Could not update setting"
+msgstr "无法更新设置"
 
 #: src/project/figure-converters-actions.ts
 #: src/project/figure-converters.ts
@@ -6453,6 +6469,10 @@ msgstr "已丢弃 AI 助手对参考文献的修改。"
 #: src/app/mcp-clients.tsx
 msgid "Disconnect {name}"
 msgstr "断开 {name}"
+
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "disconnected"
+msgstr "已断开"
 
 #: src/app/use-command-table.ts
 #: src/app/use-trellis-bridge.ts
@@ -9818,6 +9838,11 @@ msgstr "上次编译"
 msgid "Last checked"
 msgstr "上次检查"
 
+#. placeholder {0}: relativeTime(trackChanges.checkedAt)
+#: src/overleaf/overleaf-connect.tsx
+msgid "Last checked {0}"
+msgstr "上次检查：{0}"
+
 #: src/canvas/status-save-state.tsx
 msgid "Last synced"
 msgstr "上次同步"
@@ -10413,6 +10438,10 @@ msgstr "链接定义"
 msgid "Link this folder"
 msgstr "关联此文件夹"
 
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Link this project to Overleaf to sync tracked changes."
+msgstr "将此项目关联到 Overleaf 以同步修订。"
+
 #: src/editor/markdown/engine/chrome/slash-items.ts
 msgid "Link to a page or external URL."
 msgstr "链接到页面或网址"
@@ -10783,6 +10812,10 @@ msgstr "手动"
 #: src/settings/settings-search-index.ts
 msgid "Manual only"
 msgstr "仅手动"
+
+#: src/overleaf/use-overleaf-realtime.ts
+msgid "manual refresh"
+msgstr "手动刷新"
 
 #: src/canvas/editor-status-bar.tsx
 msgid "Manuscript"
@@ -11182,6 +11215,10 @@ msgstr "下载最多"
 #: src/trellis/trellis-labels.ts
 msgid "Move {title} to"
 msgstr "把{title}移到"
+
+#: src/overleaf/overleaf-connect.tsx
+msgid "Move all Agent edits to Overleaf"
+msgstr "将所有 Agent 修改移至 Overleaf"
 
 #: src/trellis/trellis-workspace-switch.tsx
 msgid "Move left"
@@ -12325,6 +12362,7 @@ msgstr "编号的单行公式"
 msgid "of {maxLine}"
 msgstr "共 {maxLine} 行"
 
+#: src/overleaf/overleaf-connect.tsx
 #: src/settings/theme-settings.tsx
 msgid "Off"
 msgstr "关"
@@ -12376,6 +12414,10 @@ msgstr "较早的版本"
 #: src/editor/latex/latex-vocabulary.ts
 msgid "Omega"
 msgstr "欧米伽"
+
+#: src/overleaf/overleaf-connect.tsx
+msgid "On"
+msgstr "已开启"
 
 #. placeholder {0}: shortQuote(annotation.quote)
 #: src/pdf/review-pdf-sheet.tsx
@@ -13128,6 +13170,11 @@ msgstr "Overleaf 还在准备上传，请稍后再同步"
 msgid "Overleaf keeps refusing live editing for this project, though you are still signed in. Check that the project still opens on Overleaf."
 msgstr "Overleaf 一直拒绝这个项目的实时协作，但你仍处于登录状态。请确认在 Overleaf 上还能打开这个项目。"
 
+#. placeholder {0}: state.reason
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Overleaf live channel is offline ({0}). Reconnect or click Refresh."
+msgstr "Overleaf 实时通道离线（{0}）。请重新连接或点击刷新。"
+
 #: src/platform/host-errors-overleaf.ts
 msgid "Overleaf live connection closed before sending suggestions."
 msgstr "发送建议前 Overleaf 实时连接已关闭。"
@@ -13208,7 +13255,7 @@ msgstr "{file} 在本机有修改时被 Overleaf 上的协作者重命名或删�
 msgid "Overleaf replaced text next to this edit; sync or merge this file manually before moving this edit to Overleaf."
 msgstr "Overleaf 替换了此修改旁的文本；请先手动同步或合并此文件，再将此修改移至 Overleaf。"
 
-#: src/overleaf/use-overleaf-realtime.ts
+#: src/overleaf/overleaf-realtime-lifecycle.ts
 msgid "Overleaf replayed updates before Lattice could identify this connection. Syncing remains paused for this file."
 msgstr "此文件暂停同步，Lattice 正在核对"
 
@@ -13231,6 +13278,10 @@ msgstr "上传时 Overleaf 返回了 HTTP {status}"
 #: src/platform/host-errors-overleaf.ts
 msgid "Overleaf returned HTTP {status} during upload; retry after {seconds} s"
 msgstr "上传时 Overleaf 返回了 HTTP {status}，请在 {seconds} 秒后重试"
+
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Overleaf Review sync is currently unavailable."
+msgstr "Overleaf 审阅同步当前不可用。"
 
 #: src/platform/host-errors-overleaf.ts
 msgid "Overleaf Review sync is enabled, but {names} cannot be sent as live suggestions (for example, carriage returns, emoji, invalid UTF-8, or non-standard text extensions). Remove those characters or turn off Overleaf Review sync to upload plainly."
@@ -13263,6 +13314,14 @@ msgstr "通过 Git 同步时，Overleaf 审阅同步不可用。"
 #: src/platform/host-errors-overleaf.ts
 msgid "Overleaf Review sync isn’t available with Git bridge sync."
 msgstr "Overleaf 审阅同步在 Git 桥接同步模式下不可用。"
+
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Overleaf Review sync isn’t available with Git bridge sync. Switch to Overleaf sync in Settings › Overleaf."
+msgstr "Overleaf 审阅同步在 Git 桥接同步模式下不可用。请在“设置 › Overleaf”中切换为 Overleaf 同步。"
+
+#: src/overleaf/overleaf-connect.tsx
+msgid "Overleaf Review sync unavailable"
+msgstr "Overleaf 审阅同步不可用"
 
 #: src/platform/host-errors-overleaf.ts
 msgid "Overleaf sent an unreadable zip archive: {error}"
@@ -13300,6 +13359,10 @@ msgstr "Overleaf 还在同步，请稍后再切换"
 #: src/overleaf/overleaf-connect.tsx
 msgid "Overleaf sync paused"
 msgstr "同步已暂停"
+
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Overleaf syncing is paused. Resume syncing to use Overleaf Review."
+msgstr "Overleaf 同步已暂停。请恢复同步以使用 Overleaf 审阅。"
 
 #: src/platform/host-errors-overleaf.ts
 msgid "Overleaf text changed unexpectedly while preparing suggestions."
@@ -14691,6 +14754,7 @@ msgstr "引用："
 msgid "References"
 msgstr "文献"
 
+#: src/overleaf/overleaf-connect.tsx
 #: src/overleaf/overleaf-review.tsx
 #: src/plugins/plugin-settings.tsx
 #: src/project/figure-inventory-dialog.tsx
@@ -15575,6 +15639,10 @@ msgstr "查看"
 msgid "Review {0} proposals"
 msgstr "审阅 {0} 条建议"
 
+#: src/overleaf/overleaf-connect.tsx
+msgid "Review & Track Changes"
+msgstr "审阅与修订"
+
 #: src/editor/comments/editor-comments-panel.tsx
 msgid "Review 1 proposal"
 msgstr "审阅 1 条建议"
@@ -15619,6 +15687,10 @@ msgstr "查看…"
 #: src/plugins/plugin-settings.tsx
 msgid "Reviewed"
 msgstr "已审核"
+
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Reviewer accounts can’t promote or accept changes in the classic editor. Use Overleaf or the GPUI app to suggest live."
+msgstr "审阅者账户无法在经典编辑器中提交或接受修改。请使用 Overleaf 或 GPUI 应用实时提交建议。"
 
 #: src/platform/host-errors-overleaf.ts
 msgid "Reviewer accounts cannot revert plain text on Overleaf to turn it into a suggestion."
@@ -16774,6 +16846,11 @@ msgstr "西格马"
 msgid "Sign in once: run <0>claude</0> or <1>codex</1> in Terminal."
 msgstr "在终端里运行 <0>claude</0> 或 <1>codex</1>，登录一次。"
 
+#. placeholder {0}: state.host
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Sign in to {0} in Settings › Overleaf to check Track Changes."
+msgstr "请在“设置 › Overleaf”中登录 {0} 以检查修订状态。"
+
 #: src/overleaf/overleaf-connect.tsx
 msgid "Sign in to {linkedHost} to resume syncing"
 msgstr "登录 {linkedHost} 后继续同步"
@@ -16786,6 +16863,10 @@ msgstr "登录 {linkedHost} 后继续"
 #: src/overleaf/use-overleaf-login.ts
 msgid "Sign in to Overleaf"
 msgstr "登录 Overleaf"
+
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Sign in to Overleaf in Settings › Overleaf to check Track Changes."
+msgstr "请在“设置 › Overleaf”中登录 Overleaf 以检查修订状态。"
 
 #: src/overleaf/overleaf-connect.tsx
 msgid "Sign out"
@@ -17379,6 +17460,10 @@ msgstr "离开“{name}”？"
 msgid "Switch command"
 msgstr "切换命令"
 
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Switch Overleaf sync mode to Live sync so tracked changes sync in real time."
+msgstr "请将 Overleaf 同步模式切换为“实时同步”，以便实时同步修订。"
+
 #: src/app/app-titlebar.tsx
 #: src/app/leave-project.ts
 msgid "Switch project"
@@ -17485,6 +17570,10 @@ msgstr "同步已暂停"
 msgid "Sync pending file moves with Overleaf before comparing file contents."
 msgstr "请先把待同步的文件移动同步到 Overleaf，再比较文件内容"
 
+#: src/overleaf/overleaf-connect.tsx
+msgid "Sync tracked changes with Overleaf"
+msgstr "与 Overleaf 同步修订"
+
 #: src/app/use-command-table.ts
 #: src/canvas/canvas-toolbar.tsx
 msgid "Sync with Overleaf"
@@ -17590,6 +17679,10 @@ msgstr "目录"
 #: src/settings/settings-search-index.ts
 msgid "tabs outline chip Linear"
 msgstr "标签页 标签 描边 边框 Linear"
+
+#: src/overleaf/overleaf-connect.tsx
+msgid "Tags only your edits as Overleaf suggestions; co-author suggestions keep working."
+msgstr "仅将你的修改标记为 Overleaf 建议；协作者的建议照常工作。"
 
 #: src/agent/synara-loading-surface.tsx
 msgid "Taking longer than usual"
@@ -18660,7 +18753,7 @@ msgstr "文档加入前 Overleaf 项目已切换"
 msgid "the Overleaf project connection is no longer active"
 msgstr "与 Overleaf 项目的连接已失效"
 
-#: src/overleaf/use-overleaf-realtime.ts
+#: src/overleaf/overleaf-realtime-join.ts
 msgid "The Overleaf project connection is no longer active."
 msgstr "与 Overleaf 的连接已断开"
 
@@ -18904,7 +18997,7 @@ msgstr "插件返回的结果缺少类型。"
 msgid "The presentation project must be a directory."
 msgstr "演示文稿项目必须是一个文件夹"
 
-#: src/overleaf/use-overleaf-realtime.ts
+#: src/overleaf/overleaf-realtime-join.ts
 msgid "The previous Overleaf document could not be released. Syncing remains paused."
 msgstr "上一个文档没能释放，同步仍暂停"
 
@@ -19526,7 +19619,7 @@ msgstr "这份文档同一处被改了"
 msgid "This document drifted from Overleaf's copy, so live editing stopped. Syncing will reconcile it."
 msgstr "文档和 Overleaf 不一致，实时协作已停，同步时会自动对齐"
 
-#: src/overleaf/use-overleaf-realtime.ts
+#: src/overleaf/overleaf-realtime-join.ts
 msgid "This document drifted while live editing started, so Lattice stopped joining it. Syncing will reconcile it."
 msgstr "启动时文档不一致，已停止实时协作，同步时会自动对齐"
 
@@ -20147,6 +20240,10 @@ msgstr "顶级章节标题"
 msgid "Track changes"
 msgstr "跟踪修订"
 
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Track Changes isn’t available on this Overleaf project (requires a paid or institutional Overleaf plan for the project owner). Local Track Changes still works."
+msgstr "此 Overleaf 项目不支持修订（需要项目所有者拥有付费或机构版 Overleaf 订阅）。本地修订功能仍可正常使用。"
+
 #: src/platform/host-errors-overleaf.ts
 msgid "Track Changes isn't available on this Overleaf project."
 msgstr "此 Overleaf 项目不支持修订。"
@@ -20272,6 +20369,10 @@ msgstr "启用 {name}"
 #: src/plugins/plugin-settings.tsx
 msgid "Turn on {name}?"
 msgstr "启用 {name}？"
+
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Turn on Overleaf Review sync before enabling automatic moving."
+msgstr "请先开启 Overleaf 审阅同步，再启用自动移动。"
 
 #: src/settings/mcp-host-pane.tsx
 msgid "Turn on the Lattice MCP host?"
@@ -21224,6 +21325,10 @@ msgstr "Lattice 新功能"
 msgid "When off, adding a paper adds only its citation. Its full text can still be saved later from the paper’s row."
 msgstr "关闭时，添加论文只会加入它的引用条目。之后仍可在该文献所在行保存它的全文。"
 
+#: src/overleaf/overleaf-connect.tsx
+msgid "When off, Agent edits stay local and each edit has a Move to Overleaf button. On Overleaf, moved Agent edits appear under your account."
+msgstr "关闭时，Agent 修改将留在本地，且每处修改均提供“移至 Overleaf”按钮。移至 Overleaf 的 Agent 修改会显示在你的账户名下。"
+
 #: src/settings/settings-dialog.tsx
 #: src/settings/settings-search-index.ts
 msgid "When off, press Ctrl+Space to open the list."
@@ -21501,6 +21606,10 @@ msgid "Your comment on {name} did not reach Overleaf: its copy reads differently
 msgstr "你在 {name} 上的评论没有发到 Overleaf：所选文字在上次同步后改过，Overleaf 上的这份文件这里和本地不一样。等文件同步后再试。"
 
 #: src/history/review-mode-store.ts
+msgid "Your edits stay in the files, the changes waiting for review are no longer marked, and {blockedCount} held file(s) will resume normal Overleaf syncing."
+msgstr "你的修改会保留在文件中，等待审阅的更改将不再标记，且 {blockedCount} 个暂留文件将恢复正常的 Overleaf 同步。"
+
+#: src/history/review-mode-store.ts
 msgid "Your edits stay in the files. The changes waiting for review are no longer marked."
 msgstr "你的编辑会保留在文件中，待审阅的改动将不再标记。"
 
@@ -21542,6 +21651,10 @@ msgstr "你的 Overleaf 账号"
 msgid "Your Overleaf account cannot directly promote edits in this project."
 msgstr "你的 Overleaf 账户无法直接在此项目中提交修改。"
 
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Your Overleaf account has read-only access to this project."
+msgstr "你的 Overleaf 账户对此项目仅有只读权限。"
+
 #: src/platform/host-errors-overleaf.ts
 msgid "Your Overleaf role on this project is reviewer, which cannot move or rename files. Local moves have been kept; syncing resumes once the project owner gives you edit access."
 msgstr "你在此项目中的 Overleaf 角色是审阅者，无法移动或重命名文件。本地的移动已保留；项目所有者给你编辑权限后，同步会继续"
@@ -21557,6 +21670,10 @@ msgstr "Overleaf 登录已失效。重新登录前，你的修改留在这台 Ma
 #: src/overleaf/overleaf-project-picker.tsx
 msgid "Your Overleaf session expired"
 msgstr "登录已过期"
+
+#: src/overleaf/use-overleaf-track-changes-availability.ts
+msgid "Your Overleaf session expired. Reconnect in Settings › Overleaf to check Track Changes."
+msgstr "你的 Overleaf 会话已过期。请在“设置 › Overleaf”中重新连接以检查修订状态。"
 
 #: src/overleaf/overleaf-connect.tsx
 msgid "Your Overleaf session expired. Sign in again"
