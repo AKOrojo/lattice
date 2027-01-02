@@ -13241,6 +13241,10 @@ msgid "Overleaf Review sync is enabled, but this account cannot suggest changes 
 msgstr "Overleaf 审阅同步已开启，但此账户无法在 Overleaf 上提出修订建议。"
 
 #: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is enabled, but this account or project cannot send tracked suggestions."
+msgstr "Overleaf 审阅同步已开启，但此账户或项目无法发送修订建议。"
+
+#: src/platform/host-errors-overleaf.ts
 msgid "Overleaf Review sync is enabled, but this Overleaf project does not support Track Changes. Turn off Overleaf Review sync before syncing."
 msgstr "Overleaf 审阅同步已开启，但此 Overleaf 项目不支持修订。请先关闭 Overleaf 审阅同步再同步。"
 

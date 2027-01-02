@@ -138,6 +138,7 @@ export const OVERLEAF_HOST_ERRORS: readonly HostErrorEntry[] = [
   ["overleaf_git_token.rs", "That does not look like an Overleaf git token.", () => t`That does not look like an Overleaf git token.`],
 
   // Overleaf Review / Track Changes sync, capability checks, and promotion
+  ["ipc/overleaf_realtime.rs", "Overleaf Review sync is enabled, but this account or project cannot send tracked suggestions.", () => t`Overleaf Review sync is enabled, but this account or project cannot send tracked suggestions.`],
   ["overleaf/doc_push.rs", "Overleaf Review sync is enabled, but this Overleaf project does not support Track Changes. Turn off Overleaf Review sync before syncing.", () => t`Overleaf Review sync is enabled, but this Overleaf project does not support Track Changes. Turn off Overleaf Review sync before syncing.`],
   ["overleaf/doc_push.rs", "Overleaf Review sync is enabled, but this account cannot suggest changes on Overleaf.", () => t`Overleaf Review sync is enabled, but this account cannot suggest changes on Overleaf.`],
   ["overleaf/doc_push.rs", "Overleaf Review sync is enabled, but Track Changes support could not be confirmed on Overleaf. Refresh or turn off Overleaf Review sync before syncing.", () => t`Overleaf Review sync is enabled, but Track Changes support could not be confirmed on Overleaf. Refresh or turn off Overleaf Review sync before syncing.`],
