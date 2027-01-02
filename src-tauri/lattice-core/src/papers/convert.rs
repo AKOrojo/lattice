@@ -80,12 +80,10 @@ pub(super) fn convert_paper(
             converter: commands::ARXIV_SOURCE2MD.requirement,
             source: "arxiv-source",
         }),
-        Err(source_error) if !cancel.load(Ordering::Acquire) => pdf_fallback(
-            requested,
-            base,
-            output_dir,
-            &format!("{html_error}\nThe arXiv source fallback also failed: {source_error}"),
-        ),
+        Err(source_error) if !cancel.load(Ordering::Acquire) => {
+            let failed = format!("The arXiv source fallback also failed: {source_error}");
+            pdf_fallback(requested, base, output_dir, &format!("{html_error}\n{failed}"))
+        }
         Err(error) => Err(error),
     }
 }
@@ -198,7 +196,8 @@ fn pdf_fallback(
 ) -> Result<Conversion, String> {
     let body = download_pdf_text(&format!("https://arxiv.org/pdf/{requested}"))
         .map_err(|pdf_error| {
-            format!("{previous_error}\nThe PDF fallback also failed: {pdf_error}")
+            let failed = format!("The PDF fallback also failed: {pdf_error}");
+            format!("{previous_error}\n{failed}")
         })?
         .marked_body();
     let title = body
