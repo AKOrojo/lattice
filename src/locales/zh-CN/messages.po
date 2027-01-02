@@ -5386,6 +5386,10 @@ msgstr "无法检查同名记录：{error}。请重试，或提供 DOI"
 msgid "Could not collect runtime logs."
 msgstr "日志收集失败"
 
+#: src/platform/host-errors-overleaf.ts
+msgid "Could not confirm suggestions after reverting plain text ({err}); Overleaf may still apply them. Check Overleaf before retrying."
+msgstr "撤回纯文本后无法确认建议是否已应用（{err}）；Overleaf 仍可能应用这些建议。请先在 Overleaf 中检查后再重试。"
+
 #: src/canvas/paper-selection-actions.tsx
 msgid "Could not copy the source link"
 msgstr "没能复制出处链接"
@@ -7433,6 +7437,14 @@ msgstr "加选相邻的块"
 #: src/trellis/trellis-header-tools.tsx
 msgid "Failed"
 msgstr "失败"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Failed to apply suggestions ({err}). Reverted plain text was restored on Overleaf; please retry."
+msgstr "应用建议失败（{err}）。已撤回的纯文本已在 Overleaf 上恢复，请重试。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Failed to confirm suggestions after reverting plain text ({err}); Overleaf's document changed or could not be restored automatically. Check Overleaf before retrying."
+msgstr "撤回纯文本后无法确认建议（{err}）；Overleaf 文档已变更或无法自动恢复。请先在 Overleaf 中检查后再重试。"
 
 #: src/platform/host-errors-overleaf.ts
 msgid "Failed to send \"{path}\" to Overleaf: {error}"
@@ -12983,6 +12995,14 @@ msgid "Overleaf can't store emoji and some other special characters, so they wer
 msgstr "Overleaf 存不了表情和部分特殊字符，已换成 �（大家看到的一样）"
 
 #: src/platform/host-errors-overleaf.ts
+msgid "Overleaf changed while preparing suggestions; please retry."
+msgstr "准备建议期间 Overleaf 文档已更改，请重试。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf changed while reverting plain text; check the document before retrying."
+msgstr "撤回纯文本期间 Overleaf 文档已更改，请先检查文档后再重试。"
+
+#: src/platform/host-errors-overleaf.ts
 msgid "Overleaf changed while this was syncing. Sync again to merge those changes."
 msgstr "同步期间 Overleaf 上有了新改动。请再同步一次以合并这些改动。"
 
@@ -13108,6 +13128,10 @@ msgstr "Overleaf 还在准备上传，请稍后再同步"
 msgid "Overleaf keeps refusing live editing for this project, though you are still signed in. Check that the project still opens on Overleaf."
 msgstr "Overleaf 一直拒绝这个项目的实时协作，但你仍处于登录状态。请确认在 Overleaf 上还能打开这个项目。"
 
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf live connection closed before sending suggestions."
+msgstr "发送建议前 Overleaf 实时连接已关闭。"
+
 #: src/overleaf/overleaf-realtime-model.ts
 msgid "Overleaf live editing disconnected ({reason}). Reconnecting in {seconds} s…"
 msgstr "实时协作断开（{reason}），{seconds} 秒后重连…"
@@ -13180,6 +13204,10 @@ msgstr "Overleaf 删了这段"
 msgid "Overleaf renamed or removed {file} while it was edited here, and Lattice could not tell where the edit belongs, so it stays here unsent. Copy the edit into the right file, then delete {file} here."
 msgstr "{file} 在本机有修改时被 Overleaf 上的协作者重命名或删除了，Lattice 无法确定这些修改该放到哪个文件，所以修改先留在本机、没有上传。请把修改复制到正确的文件，然后删掉本机的 {file}"
 
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf replaced text next to this edit; sync or merge this file manually before moving this edit to Overleaf."
+msgstr "Overleaf 替换了此修改旁的文本；请先手动同步或合并此文件，再将此修改移至 Overleaf。"
+
 #: src/overleaf/use-overleaf-realtime.ts
 msgid "Overleaf replayed updates before Lattice could identify this connection. Syncing remains paused for this file."
 msgstr "此文件暂停同步，Lattice 正在核对"
@@ -13229,6 +13257,10 @@ msgid "Overleaf Review sync is unavailable while syncing through git."
 msgstr "通过 Git 同步时，Overleaf 审阅同步不可用。"
 
 #: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync isn’t available with Git bridge sync."
+msgstr "Overleaf 审阅同步在 Git 桥接同步模式下不可用。"
+
+#: src/platform/host-errors-overleaf.ts
 msgid "Overleaf sent an unreadable zip archive: {error}"
 msgstr "Overleaf 返回的 ZIP 压缩包无法读取：{error}"
 
@@ -13264,6 +13296,10 @@ msgstr "Overleaf 还在同步，请稍后再切换"
 #: src/overleaf/overleaf-connect.tsx
 msgid "Overleaf sync paused"
 msgstr "同步已暂停"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf text changed unexpectedly while preparing suggestions."
+msgstr "准备建议期间 Overleaf 文本意外更改。"
 
 #: src/platform/host-errors-overleaf.ts
 msgid "Overleaf turned this request away, though the session is still valid."
@@ -15579,6 +15615,10 @@ msgstr "查看…"
 #: src/plugins/plugin-settings.tsx
 msgid "Reviewed"
 msgstr "已审核"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Reviewer accounts cannot revert plain text on Overleaf to turn it into a suggestion."
+msgstr "审阅者账户无法在 Overleaf 上撤回纯文本并将其转为建议。"
 
 #. placeholder {0}: rounds.revisable
 #: src/editor/comments/editor-comments-panel.tsx
@@ -19502,6 +19542,10 @@ msgstr "此绘图不是未压缩的纯 XML 文本，Lattice 无法检查它链�
 msgid "This drawing links to a file outside the project. Embed the image in the drawing, or keep it inside the project."
 msgstr "此绘图链接了项目外的文件。请把图片嵌入绘图，或把它放在项目内。"
 
+#: src/platform/host-errors-overleaf.ts
+msgid "This edit contains carriage returns or emoji/math symbols outside the BMP that Overleaf cannot promote live."
+msgstr "此修改包含回车符或基本多语言平面（BMP）之外的表情/数学符号，Overleaf 无法实时提交。"
+
 #: src/app/remove-reference-action.ts
 msgid "This entry is cited in {count} places."
 msgstr "这条文献被引用了 {count} 次"
@@ -20099,6 +20143,10 @@ msgstr "顶级章节标题"
 msgid "Track changes"
 msgstr "跟踪修订"
 
+#: src/platform/host-errors-overleaf.ts
+msgid "Track Changes isn't available on this Overleaf project."
+msgstr "此 Overleaf 项目不支持修订。"
+
 #: src/editor/markdown/engine/chrome/review-chrome.tsx
 msgid "Tracked change"
 msgstr "修订"
@@ -20228,6 +20276,14 @@ msgstr "打开 Lattice 的 MCP 宿主？"
 #: src/build/compile-explain.ts
 msgid "Two places set {command}, so references to it may point at the wrong one. Rename one of them."
 msgstr "有两处都写了 {command}，引用可能指向错误的那一处。给其中一个改名。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Two selected edits have overlapping {label} ranges. Resolve them one at a time."
+msgstr "所选的两处修改在 {label} 范围上重叠。请逐一处理。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Two selected edits map to overlapping ranges on Overleaf. Resolve them one at a time."
+msgstr "所选的两处修改映射到 Overleaf 上的重叠范围。请逐一处理。"
 
 #: src/build/compile-explain.ts
 msgid "Two subscripts in a row"
@@ -21477,6 +21533,10 @@ msgstr "你在 {name} 上的批注没有发到 Overleaf：Overleaf 上的这份�
 #: src/overleaf/overleaf-connect.tsx
 msgid "your Overleaf account"
 msgstr "你的 Overleaf 账号"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Your Overleaf account cannot directly promote edits in this project."
+msgstr "你的 Overleaf 账户无法直接在此项目中提交修改。"
 
 #: src/platform/host-errors-overleaf.ts
 msgid "Your Overleaf role on this project is reviewer, which cannot move or rename files. Local moves have been kept; syncing resumes once the project owner gives you edit access."

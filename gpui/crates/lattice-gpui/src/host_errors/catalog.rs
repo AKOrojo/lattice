@@ -2101,6 +2101,81 @@ pub(super) static ENTRIES: &[Entry] = &[
         text: Text::Message("Overleaf Review sync is enabled, so text edits must be sent over the live channel instead of uploaded untracked. Reconnect or turn off Overleaf Review sync to upload plainly.", &[]),
     },
     Entry {
+        file: "overleaf/track_changes_conflict/mod.rs",
+        literal: "Two selected edits have overlapping {label} ranges. Resolve them one at a time.",
+        text: Text::Message("Two selected edits have overlapping {label} ranges. Resolve them one at a time.", &[("label", Arg::Param(0))]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Overleaf replaced text next to this edit; sync or merge this file manually before moving this edit to Overleaf.",
+        text: Text::Message("Overleaf replaced text next to this edit; sync or merge this file manually before moving this edit to Overleaf.", &[]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Overleaf Review sync isn’t available with Git bridge sync.",
+        text: Text::Message("Overleaf Review sync isn’t available with Git bridge sync.", &[]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Two selected edits map to overlapping ranges on Overleaf. Resolve them one at a time.",
+        text: Text::Message("Two selected edits map to overlapping ranges on Overleaf. Resolve them one at a time.", &[]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Reviewer accounts cannot revert plain text on Overleaf to turn it into a suggestion.",
+        text: Text::Message("Reviewer accounts cannot revert plain text on Overleaf to turn it into a suggestion.", &[]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "This edit contains carriage returns or emoji/math symbols outside the BMP that Overleaf cannot promote live.",
+        text: Text::Message("This edit contains carriage returns or emoji/math symbols outside the BMP that Overleaf cannot promote live.", &[]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Track Changes isn't available on this Overleaf project.",
+        text: Text::Message("Track Changes isn't available on this Overleaf project.", &[]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Your Overleaf account cannot directly promote edits in this project.",
+        text: Text::Message("Your Overleaf account cannot directly promote edits in this project.", &[]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Overleaf text changed unexpectedly while preparing suggestions.",
+        text: Text::Message("Overleaf text changed unexpectedly while preparing suggestions.", &[]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Overleaf changed while preparing suggestions; please retry.",
+        text: Text::Message("Overleaf changed while preparing suggestions; please retry.", &[]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Overleaf live connection closed before sending suggestions.",
+        text: Text::Message("Overleaf live connection closed before sending suggestions.", &[]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Overleaf changed while reverting plain text; check the document before retrying.",
+        text: Text::Message("Overleaf changed while reverting plain text; check the document before retrying.", &[]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Could not confirm suggestions after reverting plain text ({err_msg}); Overleaf may still apply them. Check Overleaf before retrying.",
+        text: Text::Message("Could not confirm suggestions after reverting plain text ({err}); Overleaf may still apply them. Check Overleaf before retrying.", &[("err", Arg::Param(0))]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Failed to apply suggestions ({err_msg}). Reverted plain text was restored on Overleaf; please retry.",
+        text: Text::Message("Failed to apply suggestions ({err}). Reverted plain text was restored on Overleaf; please retry.", &[("err", Arg::Param(0))]),
+    },
+    Entry {
+        file: "overleaf/track_changes_conflict/promote.rs",
+        literal: "Failed to confirm suggestions after reverting plain text ({err_msg}); Overleaf's document changed or could not be restored automatically. Check Overleaf before retrying.",
+        text: Text::Message("Failed to confirm suggestions after reverting plain text ({err}); Overleaf's document changed or could not be restored automatically. Check Overleaf before retrying.", &[("err", Arg::Param(0))]),
+    },
+    Entry {
         file: "papers/import.rs",
         literal: "Enter an arXiv id, a DOI, a URL, or a paper title.",
         text: Text::Message("Enter an arXiv id, a DOI, a URL, or a paper title.", &[]),
