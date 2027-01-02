@@ -13182,6 +13182,30 @@ msgid "Overleaf returned HTTP {status} during upload; retry after {seconds} s"
 msgstr "Overleaf returned HTTP {status} during upload; retry after {seconds} s"
 
 #: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is enabled, but {names} cannot be sent as live suggestions (for example, carriage returns, emoji, invalid UTF-8, or non-standard text extensions). Remove those characters or turn off Overleaf Review sync to upload plainly."
+msgstr "Overleaf Review sync is enabled, but {names} cannot be sent as live suggestions (for example, carriage returns, emoji, invalid UTF-8, or non-standard text extensions). Remove those characters or turn off Overleaf Review sync to upload plainly."
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is enabled, but this account cannot suggest changes on Overleaf."
+msgstr "Overleaf Review sync is enabled, but this account cannot suggest changes on Overleaf."
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is enabled, but this Overleaf project does not support Track Changes. Turn off Overleaf Review sync before syncing."
+msgstr "Overleaf Review sync is enabled, but this Overleaf project does not support Track Changes. Turn off Overleaf Review sync before syncing."
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is enabled, but Track Changes support could not be confirmed on Overleaf. Refresh or turn off Overleaf Review sync before syncing."
+msgstr "Overleaf Review sync is enabled, but Track Changes support could not be confirmed on Overleaf. Refresh or turn off Overleaf Review sync before syncing."
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is enabled, so text edits must be sent over the live channel instead of uploaded untracked. Reconnect or turn off Overleaf Review sync to upload plainly."
+msgstr "Overleaf Review sync is enabled, so text edits must be sent over the live channel instead of uploaded untracked. Reconnect or turn off Overleaf Review sync to upload plainly."
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is unavailable while syncing through git."
+msgstr "Overleaf Review sync is unavailable while syncing through git."
+
+#: src/platform/host-errors-overleaf.ts
 msgid "Overleaf sent an unreadable zip archive: {error}"
 msgstr "Overleaf sent an unreadable zip archive: {error}"
 
@@ -19508,6 +19532,18 @@ msgstr "This file is not UTF-8 text, so Lattice cannot open it. Convert it to UT
 msgid "This file type can’t be opened in an editor"
 msgstr "This file type can’t be opened in an editor"
 
+#: src/platform/host-errors-overleaf.ts
+msgid "This folder already contains files. Try downloading again."
+msgstr "This folder already contains files. Try downloading again."
+
+#: src/platform/host-errors-overleaf.ts
+msgid "This folder is already linked to a different Overleaf project. Stop syncing it first before linking another project."
+msgstr "This folder is already linked to a different Overleaf project. Stop syncing it first before linking another project."
+
+#: src/platform/host-errors-overleaf.ts
+msgid "This folder is already linked to an Overleaf project."
+msgstr "This folder is already linked to an Overleaf project."
+
 #: src/platform/host-errors-project.ts
 msgid "This folder now holds a different project. Open it again to choose."
 msgstr "This folder now holds a different project. Open it again to choose."
@@ -19592,6 +19628,10 @@ msgstr "This looks like a typo. Did you mean “{word}”?"
 #: src/overleaf/overleaf-project-picker.tsx
 msgid "This Overleaf account"
 msgstr "This Overleaf account"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "This Overleaf account can no longer open the project."
+msgstr "This Overleaf account can no longer open the project."
 
 #: src/platform/host-errors-overleaf.ts
 msgid "This Overleaf account can no longer open the project. It may have been removed from the project, or the project deleted."
@@ -19736,6 +19776,14 @@ msgstr "This project syncs with “{0}”"
 #: src/overleaf/overleaf-connect.tsx
 msgid "This project uses {linkedHost}. Sign out and connect to it to resume"
 msgstr "This project uses {linkedHost}. Sign out and connect to it to resume"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "This project was relinked while checkpointing."
+msgstr "This project was relinked while checkpointing."
+
+#: src/platform/host-errors-overleaf.ts
+msgid "This project was relinked while syncing."
+msgstr "This project was relinked while syncing."
 
 #: src/app/use-editor-comments.ts
 msgid "This project's annotations are still being read. Try again in a moment."
@@ -20124,6 +20172,14 @@ msgstr "Turn it on"
 #: src/plugins/plugin-settings.tsx
 msgid "Turn off {name}"
 msgstr "Turn off {name}"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Turn off Overleaf Review sync before switching to git sync."
+msgstr "Turn off Overleaf Review sync before switching to git sync."
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Turn off Overleaf Review sync before syncing through git."
+msgstr "Turn off Overleaf Review sync before syncing through git."
 
 #: src/plugins/plugin-settings.tsx
 msgid "Turn on"

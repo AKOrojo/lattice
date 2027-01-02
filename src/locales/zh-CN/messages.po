@@ -13205,6 +13205,30 @@ msgid "Overleaf returned HTTP {status} during upload; retry after {seconds} s"
 msgstr "上传时 Overleaf 返回了 HTTP {status}，请在 {seconds} 秒后重试"
 
 #: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is enabled, but {names} cannot be sent as live suggestions (for example, carriage returns, emoji, invalid UTF-8, or non-standard text extensions). Remove those characters or turn off Overleaf Review sync to upload plainly."
+msgstr "Overleaf 审阅同步已开启，但 {names} 无法作为实时建议发送（例如包含回车符、表情符号、无效 UTF-8 或非标准文本扩展名）。请移除这些字符，或关闭 Overleaf 审阅同步以纯文本上传。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is enabled, but this account cannot suggest changes on Overleaf."
+msgstr "Overleaf 审阅同步已开启，但此账户无法在 Overleaf 上提出修订建议。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is enabled, but this Overleaf project does not support Track Changes. Turn off Overleaf Review sync before syncing."
+msgstr "Overleaf 审阅同步已开启，但此 Overleaf 项目不支持修订。请先关闭 Overleaf 审阅同步再同步。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is enabled, but Track Changes support could not be confirmed on Overleaf. Refresh or turn off Overleaf Review sync before syncing."
+msgstr "Overleaf 审阅同步已开启，但无法在 Overleaf 上确认修订支持状态。请刷新或关闭 Overleaf 审阅同步后再同步。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is enabled, so text edits must be sent over the live channel instead of uploaded untracked. Reconnect or turn off Overleaf Review sync to upload plainly."
+msgstr "Overleaf 审阅同步已开启，因此文本修改必须通过实时通道发送，不能未跟踪上传。请重新连接，或关闭 Overleaf 审阅同步以纯文本上传。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Overleaf Review sync is unavailable while syncing through git."
+msgstr "通过 Git 同步时，Overleaf 审阅同步不可用。"
+
+#: src/platform/host-errors-overleaf.ts
 msgid "Overleaf sent an unreadable zip archive: {error}"
 msgstr "Overleaf 返回的 ZIP 压缩包无法读取：{error}"
 
@@ -19535,6 +19559,18 @@ msgstr "此文件不是 UTF-8 文本，Lattice 无法打开。请先转换为 UT
 msgid "This file type can’t be opened in an editor"
 msgstr "这种文件无法在编辑器打开"
 
+#: src/platform/host-errors-overleaf.ts
+msgid "This folder already contains files. Try downloading again."
+msgstr "此文件夹已包含文件。请重试下载。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "This folder is already linked to a different Overleaf project. Stop syncing it first before linking another project."
+msgstr "此文件夹已关联到另一个 Overleaf 项目。请先停止同步后再关联其他项目。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "This folder is already linked to an Overleaf project."
+msgstr "此文件夹已关联到一个 Overleaf 项目。"
+
 #: src/platform/host-errors-project.ts
 msgid "This folder now holds a different project. Open it again to choose."
 msgstr "这个文件夹现在是另一个项目了。重新打开它再选择。"
@@ -19619,6 +19655,10 @@ msgstr "这里似乎有笔误，你是想写 “{word}” 吗？"
 #: src/overleaf/overleaf-project-picker.tsx
 msgid "This Overleaf account"
 msgstr "这个 Overleaf 账号"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "This Overleaf account can no longer open the project."
+msgstr "此 Overleaf 账户无法再打开该项目。"
 
 #: src/platform/host-errors-overleaf.ts
 msgid "This Overleaf account can no longer open the project. It may have been removed from the project, or the project deleted."
@@ -19763,6 +19803,14 @@ msgstr "此项目同步到“{0}”"
 #: src/overleaf/overleaf-connect.tsx
 msgid "This project uses {linkedHost}. Sign out and connect to it to resume"
 msgstr "此项目用的是 {linkedHost}，请退出并重新连接它"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "This project was relinked while checkpointing."
+msgstr "保存检查点期间此项目已重新关联。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "This project was relinked while syncing."
+msgstr "同步期间此项目已重新关联。"
 
 #: src/app/use-editor-comments.ts
 msgid "This project's annotations are still being read. Try again in a moment."
@@ -20151,6 +20199,14 @@ msgstr "打开"
 #: src/plugins/plugin-settings.tsx
 msgid "Turn off {name}"
 msgstr "关闭 {name}"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Turn off Overleaf Review sync before switching to git sync."
+msgstr "请先关闭 Overleaf 审阅同步，再切换为 Git 同步。"
+
+#: src/platform/host-errors-overleaf.ts
+msgid "Turn off Overleaf Review sync before syncing through git."
+msgstr "请先关闭 Overleaf 审阅同步，再通过 Git 同步。"
 
 #: src/plugins/plugin-settings.tsx
 msgid "Turn on"
