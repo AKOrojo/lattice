@@ -2051,6 +2051,11 @@ pub(super) static ENTRIES: &[Entry] = &[
         text: Text::Message("That does not look like an Overleaf git token.", &[]),
     },
     Entry {
+        file: "ipc/overleaf_realtime.rs",
+        literal: "Overleaf Review sync is enabled, but this account or project cannot send tracked suggestions.",
+        text: Text::Message("Overleaf Review sync is enabled, but this account or project cannot send tracked suggestions.", &[]),
+    },
+    Entry {
         file: "overleaf/doc_push.rs",
         literal: "Overleaf Review sync is enabled, but this Overleaf project does not support Track Changes. Turn off Overleaf Review sync before syncing.",
         text: Text::Message("Overleaf Review sync is enabled, but this Overleaf project does not support Track Changes. Turn off Overleaf Review sync before syncing.", &[]),
